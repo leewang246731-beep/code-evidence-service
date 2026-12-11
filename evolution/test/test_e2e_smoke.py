@@ -47,6 +47,8 @@ class SmokeBase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = self.tmp.name
         self.db = FakeEvoDB()
+        self.patch_fail_once = False
+        self.patch_failed_once_done = False
         self.cfg = {
             "enabled": True,
             "base_url": "http://127.0.0.1:19999",
@@ -123,9 +125,16 @@ class SmokeBase(unittest.TestCase):
             return {"verdict": "reject" if reject else "pass", "findings": [],
                     "summary": "三轴复核：" + ("拒绝" if reject else "通过")}
         if t == "patch":
+            attempt = p.get("attempt", 0)
+            if self.patch_fail_once and attempt == 0 and not getattr(self, "patch_failed_once_done", False):
+                self.patch_failed_once_done = True
+                return {"files": {"domain_words.txt": "坏;词|rm\n坏;词|rm",
+                                  "rag_policy.json": "垃圾内容非字典",
+                                  "sop_addendum": "x" * 200},
+                        "rationale": "模拟第一代补丁结构错乱"}
             return {"files": {"rag_policy.json": {"weights": {"bm25": 0.55}},
                               "domain_words.txt": "退款对账\n退款账本"},
-                    "sop_addendum": "### 自进化增补\n- 退款对账类查询先用 refund 词典词。",
+                    "sop_addendum": "### 自进化增补\n- 退款对账专用规则。",
                     "rationale": "补齐 OOV 词并降低 BM25 权重偏移"}
         if t == "replay":
             side = p.get("mode", "baseline")
@@ -172,6 +181,27 @@ class AdoptPathTests(SmokeBase):
         self.assertTrue(os.path.isfile(sk))
         with open(sk, encoding="utf-8") as f:
             self.assertIn("自进化增补", f.read())
+
+
+class PatchRetryTests(SmokeBase):
+    """补丁静态校验失败 → 兜底重试 → 修正后照常走完全程（结构错乱防线实测）。"""
+
+    def setUp(self):
+        super().setUp()
+        self.patch_fail_once = True
+
+    def test_retry_then_adopt(self):
+        r = orch.new_run(self.db, self.cfg, self.root)
+        self.assertTrue(r["ok"], r)
+        run_id = r["run_id"]
+        out = self.drive(run_id, judge_base=0.6, judge_cand=0.85, max_steps=120)
+        self.assertEqual(out["action"], "done", out)
+        run = self.db.get_run(run_id)
+        self.assertEqual(run["status"], "completed")
+        b = self.db.latest_baseline()
+        self.assertGreaterEqual(b["version"], 1)
+        with open(os.path.join(self.cfg["daemon_home"], "rag", "domain_words.txt"), encoding="utf-8") as f:
+            self.assertIn("退款对账", f.read())
 
 
 class RejectPathTests(SmokeBase):

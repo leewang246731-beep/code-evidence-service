@@ -12,31 +12,44 @@
          → 全过: adopt + 重启生效 ｜ 任一拒绝: 候选废弃 → 下一轮 / 停止
   → 拒绝: 尝试计数 → 下一轮 / 停止
 
+补丁管线（实战教训：多轮补丁叠加导致结构错乱）：
+  补丁结果 → patch_apply 宽松归一 → 严格校验 → 失败则带错误回传补丁 agent 重试
+  （上限 PATCH_MAX_ATTEMPTS）→ 仍失败则本轮废弃（绝不留半残状态）
+  → 成功则落盘 + 对应复核（磁盘读回比对）+ simulate_load（运行时加载模拟）
+
 主服务安全边界：进化过程只对主服务做 GET 查询 + 策略文件替换 + 9998 重启；
 永不触碰写接口（/sync /reindex /rag/ingest /profile）、索引目录、git 分支。
 """
 import hashlib
 import json
 import os
-import re
 
 from . import layout
 from . import gate as gate_mod
 from . import reconciler as rec_mod
 from . import adopter as adopter_mod
 from .judge import _citation_ok
+from . import patch_apply
 
 PHASES = ["material_check", "rootcause", "evidence", "patch", "replay_baseline",
           "apply_candidate", "replay_candidate", "restore_baseline", "judge", "gate",
           "self_review", "self_review_wait", "adopt"]
-STATIC_CHECK_LIMITS = {"sop_addendum_max_lines": 60}
+STATIC_CHECK_LIMITS = {"sop_addendum_max_lines": patch_apply.MAX_SOP_ADDENDUM_LINES}
 RC_MAX_ATTEMPTS = 2
-_AUTHORIZED_POLICY_FILES = ("rag_policy.json", "domain_words.txt")
+PATCH_MAX_ATTEMPTS = 2  # 补丁静态校验失败的兜底重试上限（超过则本轮废弃）
 
 
 def _sig(category, summary):
     """簇签名：跨轮识别同一根因簇（同一补丁不被反复尝试）。"""
     return hashlib.sha1((category + "|" + summary).encode("utf-8")).hexdigest()[:12]
+
+
+def _read_policy(cfg, name):
+    p = os.path.join(cfg.get("daemon_home", ""), "rag", name)
+    if os.path.isfile(p):
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+    return None
 
 
 # ---------- 状态与任务包 ----------
@@ -91,9 +104,10 @@ def pending_tasks(run_dir):
     return out
 
 
-def results_of_type(run_dir, ttype, mode=None):
-    """收集某类型任务的结果。mode 非空时额外要求 payload.mode 匹配
-    （replay 任务分基线/候选两侧，绝不混收——混收会让判官拿基线回复当候选）。
+def results_of_type(run_dir, ttype, attempt=None, mode=None):
+    """收集某类型任务的结果。
+    attempt 非空时额外要求 payload.attempt 匹配（补丁重试的多代任务只取当前代）；
+    mode 非空时额外要求 payload.mode 匹配（replay 分基线/候选两侧，绝不混收）。
     返回 (results|None 表示有未回填, ids)。"""
     out, ids = [], []
     tdir = _tasks_dir(run_dir)
@@ -106,6 +120,8 @@ def results_of_type(run_dir, ttype, mode=None):
         with open(p, encoding="utf-8") as f:
             t = json.load(f)
         if t["type"] != ttype:
+            continue
+        if attempt is not None and t.get("payload", {}).get("attempt") != attempt:
             continue
         if mode is not None and t.get("payload", {}).get("mode") != mode:
             continue
@@ -161,6 +177,7 @@ result.json：{"findings": [{"source": "dogfood|replay|manifest", "detail": "…
   domain_words.txt（一行一词）、SOP 增补（sop_addendum 将追加进技能 SKILL.md）。不许改引擎代码。
 - 通用性要求：补丁针对"这一类问题"而非"这一道题"；阈值调整幅度建议 ≤0.05；
   新词典词必须在证据里出现。证据不支持的项目不要写进补丁。
+{feedback_block}
 result.json：{"files": {"rag_policy.json": {"rel": {…}, "weights": {…}, …},
                          "domain_words.txt": "词1\\n词2"},
                "sop_addendum": "### 自进化增补\\n- …", "rationale": "…"}""",
@@ -172,13 +189,6 @@ payload.question 是一道历史考题。请**当作第一次听到**：
                  "service_calls": [{"endpoint": "/evidence", "raw": {…原始 JSON…}}],
                  "hard": {"line_verified_total": 0, "line_verified_ok": 0,
                           "citations": [["分支","相对路径",行号], …]}}""",
-    "self_review": """# 候选自评审（多子智能体分轴，零人工）
-你是候选服务状态的审查员之一。铁律：**宁可拒绝，不可放行**——任何 P0 级疑虑 = reject。
-必须先用证据服务自身取证（dogfood）：GET {base_url}/evidence?branch=main&q=<相关词>
-核对该候选是否与既有规则冲突、是否有证据支撑、是否在背题。再对照 payload.mandate 完成你的轴审查。
-result.json：{"verdict": "pass"|"reject", "findings": [{"severity": "P0|P1|P2", "note": "…"}],
-              "summary": "一句话结论"}
-判定规则：出现任何 P0 → reject；仅 P2 → pass 并附建议。""",
     "judge": """# 判官打分（LLM-as-Judge，逐维度独立评分）
 对比 payload.baseline_reply 与 payload.candidate_reply（同题同分支），每个维度对两侧各打 0..1 分 + 一句 rationale。
 payload.dims 全部是软维度（硬指标由调度器确定性计算，不在此列）。
@@ -189,7 +199,7 @@ result.json：{"sample_id": "…",
     "self_review": """# 候选自评审（多子智能体分轴，零人工）
 你是候选服务状态的审查员之一。铁律：**宁可拒绝，不可放行**——任何 P0 级疑虑 = reject。
 必须先用证据服务自身取证（dogfood）：GET {base_url}/evidence?branch=main&q=<相关词>
-核对候选是否与既有规则冲突、是否有证据支撑、是否在背题。再对照 payload.mandate 完成你的轴审查。
+核对该候选是否与既有规则冲突、是否有证据支撑、是否在背题。再对照 payload.mandate 完成你的轴审查。
 result.json：{"verdict": "pass"|"reject", "findings": [{"severity": "P0|P1|P2", "note": "…"}],
               "summary": "一句话结论"}
 判定规则：出现任何 P0 → reject；仅 P2 → pass 并附建议。""",
@@ -226,6 +236,7 @@ def new_run(db, cfg, storage_root):
         "policy_fingerprint": {name: layout.sha256_file(os.path.join(cfg["daemon_home"], "rag", name))
                                for name in cfg.get("policy_files", [])
                                if os.path.isfile(os.path.join(cfg["daemon_home"], "rag", name))},
+        "judge": load_judge_cfg_snapshot(cfg),
         "thresholds": th, "base_url": cfg.get("base_url"),
     }
     _, snap_sha = layout.build_run_snapshot(rd, snap_meta)
@@ -238,9 +249,18 @@ def new_run(db, cfg, storage_root):
                     "questions_map": {q["sample_id"]: q.get("question", "") for q in questions},
                     "rc_attempts": {}, "cluster_sig_rc": {}, "packets_total": 0, "replies": {},
                     "replay_baseline_tasks": [], "replay_candidate_tasks": [],
-                    "judge_tasks": [], "self_review_tasks": []})
+                    "judge_tasks": [], "self_review_tasks": [], "patch_attempt": 0})
     db.update_run(run_id, status="running")
     return {"ok": True, "run_id": run_id, "reconcile": rec, "questions": len(questions)}
+
+
+def load_judge_cfg_snapshot(cfg):
+    """把判官配置快照进 run（审计：这次进化用的是哪个判官模型）。"""
+    try:
+        from .judge import load_judge_cfg
+        return load_judge_cfg()
+    except Exception:  # noqa: BLE001
+        return {"mode": cfg.get("judge", {}).get("mode", "client")}
 
 
 # ---------- 单步推进 ----------
@@ -290,6 +310,8 @@ def step(db, cfg, storage_root, run_id):
             db.update_run(run_id, status="completed", stop_reason="root_pool_exhausted")
             return {"action": "done", "detail": "根因池为空（无可行动根因或全部尝试用尽）——run 完成"}
         st["top_clusters"] = top
+        st["last_clusters"] = [{"category": rc["category"], "summary": rc["summary"]}
+                               for rc in top]
         for rc in top:
             emit_task(rd, run_id, "evidence",
                       {"cluster": {k: rc[k] for k in ("rc_id", "cluster_id", "category", "summary")},
@@ -304,7 +326,6 @@ def step(db, cfg, storage_root, run_id):
         results, _ = results_of_type(rd, "evidence")
         if results is None:
             return {"action": "waiting", "detail": "等待证据收集任务回填（TOP5 簇）"}
-        # 证据按 rc_id 归档进 run 目录；补丁任务包里引用证据文件
         evidence_by_rc = {}
         for r in results:
             rc_id = (r["task"]["payload"].get("cluster") or {}).get("rc_id")
@@ -320,63 +341,15 @@ def step(db, cfg, storage_root, run_id):
             emit_task(rd, run_id, "patch",
                       {"cluster": {k: rc[k] for k in ("rc_id", "cluster_id", "category", "summary")},
                        "evidence": ev,
+                       "attempt": st.get("patch_attempt", 0),
                        "policy_files": {name: _read_policy(cfg, name) for name in cfg.get("policy_files", [])}},
-                      INSTRUCTIONS["patch"])
+                      INSTRUCTIONS["patch"].replace("{feedback_block}", ""))
         st["phase"] = "patch"
         save_state(rd, st)
         return {"action": "emitted", "patch_tasks": len(st.get("top_clusters") or []), "phase": "patch"}
 
     if phase == "patch":
-        results, _ = results_of_type(rd, "patch")
-        if results is None:
-            return {"action": "waiting", "detail": "等待补丁任务回填"}
-        cand_dir = os.path.join(rd, "policy-candidate")
-        os.makedirs(cand_dir, exist_ok=True)
-        problems, patch_meta, patch_rc_ids, addenda = [], [], [], []
-        for r in results:
-            payload = r["task"]["payload"]
-            rc_id = (payload.get("cluster") or {}).get("rc_id")
-            if rc_id:
-                patch_rc_ids.append(rc_id)
-            files = (r["result"] or {}).get("files") or {}
-            for name, content in files.items():
-                if name not in _AUTHORIZED_POLICY_FILES:
-                    problems.append("补丁试图修改未授权文件: %s" % name)
-                elif name == "rag_policy.json":
-                    try:
-                        body = json.loads(json.dumps(content))
-                        if not isinstance(body, dict):
-                            raise ValueError("顶层必须是对象")
-                        with open(os.path.join(cand_dir, name), "w", encoding="utf-8") as f:
-                            json.dump(body, f, ensure_ascii=False, indent=2)
-                    except Exception as e:  # noqa: BLE001
-                        problems.append("rag_policy.json 非法: %s" % e)
-                else:  # domain_words.txt
-                    lines = [ln.strip() for ln in str(content).splitlines()
-                             if ln.strip() and not ln.strip().startswith("#")]
-                    if len(lines) != len(set(lines)):
-                        problems.append("domain_words.txt 存在重复词")
-                    with open(os.path.join(cand_dir, name), "w", encoding="utf-8") as f:
-                        f.write("\n".join(lines) + "\n")
-            addendum = (r["result"] or {}).get("sop_addendum")
-            if addendum:
-                if len(str(addendum).splitlines()) > STATIC_CHECK_LIMITS["sop_addendum_max_lines"]:
-                    problems.append("SOP 增补超过 %d 行" % STATIC_CHECK_LIMITS["sop_addendum_max_lines"])
-                addenda.append(str(addendum))
-            patch_meta.append({"task_id": r["task_id"], "rc_id": rc_id,
-                               "rationale": (r["result"] or {}).get("rationale", "")})
-        if problems:
-            return {"action": "static-check-failed", "detail": problems}
-        if addenda:
-            with open(os.path.join(cand_dir, "SOP-ADDENDUM.md"), "w", encoding="utf-8") as f:
-                f.write("\n\n---\n\n".join(addenda) + "\n")
-        with open(os.path.join(cand_dir, "candidate-meta.json"), "w", encoding="utf-8") as f:
-            json.dump({"patches": patch_meta, "round_no": st["round_no"] + 1}, f, ensure_ascii=False, indent=2)
-        st["patch_rc_ids"] = patch_rc_ids
-        st["patch_meta"] = patch_meta
-        st["phase"] = "replay_baseline"
-        save_state(rd, st)
-        return {"action": "candidate-ready", "candidate_dir": cand_dir, "phase": "replay_baseline"}
+        return _patch_phase(db, cfg, rd, st, run_id, th, run)
 
     if phase == "replay_baseline":
         st["replay_baseline_tasks"] = _emit_replays(rd, st, cfg, candidate=False)
@@ -404,7 +377,7 @@ def step(db, cfg, storage_root, run_id):
         adopter_mod.apply_candidate(cfg["daemon_home"], cand_dir)
         ok, detail = adopter_mod.restart_rag(cfg)
         if not ok:
-            adopter_mod.adopter_mod.restore_policy(cfg["daemon_home"], os.path.join(rd, "policy-baseline"))
+            adopter_mod.restore_policy(cfg["daemon_home"], os.path.join(rd, "policy-baseline"))
             adopter_mod.restart_rag(cfg)
             if not adopter_mod._health_ok(cfg.get("rag_health_url", "")):
                 db.update_run(run_id, status="failed", stop_reason="candidate_restart_failed")
@@ -441,14 +414,15 @@ def step(db, cfg, storage_root, run_id):
             results = []
             for q in st.get("questions") or []:
                 sid = q["sample_id"]
-                payload = _judge_payload(rd, st, sid)
-                scored = japi.judge_question([d for d, m in payload["dims"].items() if not m["hard"]],
-                                             payload["baseline_reply"], payload["candidate_reply"],
-                                             payload["question"])
+                jp = _judge_payload(rd, st, sid)
+                scored = japi.judge_question([d for d, m in jp["dims"].items() if not m["hard"]],
+                                             jp["baseline_reply"], jp["candidate_reply"],
+                                             jp["question"])
                 results.append({"result": {"sample_id": sid,
                                            "baseline_dims": scored["baseline_dims"],
                                            "candidate_dims": scored["candidate_dims"]}})
             st["judge_source"] = "api"
+            save_state(rd, st)
             return _finish_judge(db, cfg, rd, st, results, run_id, th, source="api")
         st["judge_tasks"] = [t["task_id"] for t in _emit_judges(rd, st)]
         st["phase"] = "judge_wait"
@@ -463,29 +437,13 @@ def step(db, cfg, storage_root, run_id):
 
     if phase == "gate":
         g = st.get("last_gate") or {"passed": False, "reason": "无门禁结果"}
-        cases = st.get("last_cases") or []
         if g.get("passed"):
-            # 门禁通过 ≠ 自动转正：候选必须过「多子智能体自评审 + code-review 式验证」（零人工）
+            # 测评门禁通过 ≠ 自动转正：候选还要过「多子智能体自评审」（零人工）
             st["self_review_tasks"] = [t["task_id"] for t in _emit_self_reviews(rd, st, cfg)]
             st["phase"] = "self_review"
             save_state(rd, st)
             return {"action": "emitted", "reviews": len(st["self_review_tasks"]), "phase": "self_review"}
-        # 门禁拒绝：尝试计数 → 下一轮 / 停止
-        st["streak"] += 1
-        for rc_id in st.get("patch_rc_ids") or []:
-            attempts = st.setdefault("rc_attempts", {})
-            attempts[rc_id] = attempts.get(rc_id, 0) + 1
-            if attempts[rc_id] >= RC_MAX_ATTEMPTS:
-                db.set_rootcause_status(rc_id, "exhausted")
-        st["round_no"] += 1
-        db.update_run(run_id, rounds_used=st["round_no"])
-        stop = _stop_reason(db, st, run, th)
-        if stop:
-            db.update_run(run_id, status="completed", stop_reason=stop)
-            return {"action": "done", "detail": "run 完成（%s）；累计转正 %d 次" % (stop, st["adopted"])}
-        st["phase"] = "rootcause"
-        save_state(rd, st)
-        return {"action": "next-round", "round": st["round_no"] + 1, "gate": g}
+        return _round_rejected(db, cfg, rd, st, run, th, run_id)
 
     if phase == "self_review":
         results, _ = results_of_type(rd, "self_review")
@@ -495,28 +453,15 @@ def step(db, cfg, storage_root, run_id):
         verdicts = [(r["result"] or {}).get("verdict", "reject") for r in results]
         st["self_review_verdicts"] = verdicts
         if not all(v == "pass" for v in verdicts):
-            # 自评审拒绝 = 候选废弃（与门禁拒绝同路径）
-            st["streak"] += 1
-            for rc_id in st.get("patch_rc_ids") or []:
-                attempts = st.setdefault("rc_attempts", {})
-                attempts[rc_id] = attempts.get(rc_id, 0) + 1
-                if attempts[rc_id] >= RC_MAX_ATTEMPTS:
-                    db.set_rootcause_status(rc_id, "exhausted")
-            st["round_no"] += 1
-            db.update_run(run_id, rounds_used=st["round_no"])
-            stop = _stop_reason(db, st, run, th)
-            if stop:
-                db.update_run(run_id, status="completed", stop_reason=stop)
-                return {"action": "done", "detail": "自评审拒绝后停止（%s）；累计转正 %d 次"
-                        % (stop, st["adopted"])}
-            st["phase"] = "rootcause"
-            save_state(rd, st)
-            return {"action": "next-round", "round": st["round_no"] + 1, "self_review": verdicts}
+            return _round_rejected(db, cfg, rd, st, run, th, run_id,
+                                   extra_reason="自评审拒绝: " +
+                                   "; ".join((r["result"] or {}).get("summary", "")
+                                             for r in results if (r["result"] or {}).get("verdict") == "reject"))
         # 三轴全过 → 转正（重启生效由 adopter 备份/替换/验收/回滚兜底）
         cand_dir = os.path.join(rd, "policy-candidate")
         sop_addendum_path = os.path.join(cand_dir, "SOP-ADDENDUM.md")
-        sop_src = cand_dir if os.path.isfile(sop_addendum_path) else None
-        r = adopter_mod.adopt(cfg, cand_dir, run_id, db, storage_root, sop_addendum_path=sop_addendum_path,
+        r = adopter_mod.adopt(cfg, cand_dir, run_id, db, storage_root,
+                              sop_addendum_path=sop_addendum_path,
                               backup_dir=os.path.join(rd, "policy-baseline"))
         if not r["ok"]:
             db.update_run(run_id, status="failed", stop_reason="adopt_failed:" + r["reason"][:120])
@@ -536,6 +481,26 @@ def step(db, cfg, storage_root, run_id):
     return {"action": "error", "detail": "未知阶段: %s" % phase}
 
 
+def _round_rejected(db, cfg, rd, st, run, th, run_id, extra_reason=""):
+    """门禁或自评审拒绝的统一处置：尝试计数 → 下一轮 / 停止。"""
+    st["streak"] += 1
+    for rc_id in st.get("patch_rc_ids") or []:
+        attempts = st.setdefault("rc_attempts", {})
+        attempts[rc_id] = attempts.get(rc_id, 0) + 1
+        if attempts[rc_id] >= RC_MAX_ATTEMPTS:
+            db.set_rootcause_status(rc_id, "exhausted")
+    st["round_no"] += 1
+    db.update_run(run_id, rounds_used=st["round_no"])
+    stop = _stop_reason(db, st, run, th)
+    if stop:
+        db.update_run(run_id, status="completed", stop_reason=stop)
+        return {"action": "done", "detail": "拒绝后停止（%s）%s；累计转正 %d 次"
+                % (stop, extra_reason, st["adopted"])}
+    st["phase"] = "rootcause"
+    save_state(rd, st)
+    return {"action": "next-round", "round": st["round_no"] + 1, "rejected": True}
+
+
 def _stop_reason(db, st, run, th):
     stop = None
     if st["round_no"] >= int((run or {}).get("max_rounds", 5)):
@@ -547,12 +512,143 @@ def _stop_reason(db, st, run, th):
     return stop
 
 
-def _read_policy(cfg, name):
-    p = os.path.join(cfg.get("daemon_home", ""), "rag", name)
+# ---------- 补丁阶段（宽松归一 → 严格校验 → 兜底重试 → 落盘复核） ----------
+def _patch_phase(db, cfg, rd, st, run_id, th, run):
+    attempt = st.get("patch_attempt", 0)
+    results, _ = results_of_type(rd, "patch", attempt=attempt)
+    if results is None:
+        return {"action": "waiting", "detail": "等待补丁任务回填（第 %d 代）" % (attempt + 1)}
+
+    # ---- 宽松归一 + 严格校验 ----
+    problems, warnings = [], []
+    normalized = []
+    for r in results:
+        n = patch_apply.normalize_patch_result(r["result"], problems, warnings)
+        normalized.append(n)
+    if warnings:
+        st.setdefault("patch_warnings", []).extend(warnings)
+
+    # ---- 校验失败 → 兜底重试（带错误反馈发新一代补丁任务） ----
+    if problems:
+        if attempt < PATCH_MAX_ATTEMPTS:
+            # 关闭当前代任务（写 superseded 结果，防止 results_of_type 卡死），
+            # 带结构化错误反馈重发新一代补丁任务——补丁 agent 可以修正。
+            for r in results:
+                p = os.path.join(_tasks_dir(rd), r["task_id"], "result.json")
+                if not os.path.isfile(p):
+                    with open(p, "w", encoding="utf-8") as f:
+                        json.dump({"superseded": True, "reason": "静态校验失败，由新一代补丁取代"},
+                                  f, ensure_ascii=False)
+            st["patch_attempt"] = attempt + 1
+            feedback = "\n".join("- " + p for p in problems)
+            for rc in st.get("top_clusters") or []:
+                rc_id = rc["rc_id"]
+                emit_task(rd, run_id, "patch",
+                          {"cluster": {k: rc[k] for k in ("rc_id", "cluster_id", "category", "summary")},
+                           "evidence": _load_evidence(rd, st["round_no"] + 1).get(rc_id,
+                                 {"findings": [], "evidence_summary": "（证据缺失）"}),
+                           "attempt": attempt + 1,
+                           "feedback": "上一代补丁静态校验失败，必须修正以下问题后重新输出：\n" + feedback,
+                           "policy_files": {name: _read_policy(cfg, name) for name in cfg.get("policy_files", [])}},
+                          INSTRUCTIONS["patch"].replace("{feedback_block}",
+                              "\n**上一代补丁被校验拒绝，修正清单：**\n" + feedback + "\n"))
+            save_state(rd, st)
+            return {"action": "retry-emitted", "attempt": attempt + 1, "problems": problems}
+        # 重试耗尽：本轮废弃（绝不留半残状态），进入下一轮 / 停止
+        st["patch_attempt"] = 0
+        return _round_rejected(db, cfg, rd, st, run, th, run_id,
+                               extra_reason="补丁静态校验重试 %d 代均失败: %s"
+                               % (PATCH_MAX_ATTEMPTS + 1, "; ".join(problems[:3])))
+
+    # ---- 全部通过：合并 + 落盘 + 对应复核 + simulate_load ----
+    merged = {"policy": {}, "domain_words": [], "sop_addendum": ""}
+    seen_words = set()
+    addenda = []
+    for n in normalized:
+        merged["policy"].update(n["policy"])
+        for w in n["domain_words"]:
+            if w not in seen_words:
+                seen_words.add(w)
+                merged["domain_words"].append(w)
+        if n["sop_addendum"]:
+            addenda.append(n["sop_addendum"])
+    if addenda:
+        merged["sop_addendum"] = "\n\n---\n\n".join(addenda) + "\n"
+    cand_dir = os.path.join(rd, "policy-candidate")
+    written = patch_apply.write_candidate(cand_dir, merged)
+    # 对应复核：磁盘读回逐项比对（写进去的就是想写的）
+    verify_problems = patch_apply.verify_written(cand_dir, merged)
+    if verify_problems:
+        return {"action": "verify-failed", "detail": verify_problems}
+    # simulate_load：以 rag_server 同款规则模拟加载（运行时真的能吃下）
+    load_ok, load_detail = patch_apply.simulate_load(cand_dir)
+    if not load_ok:
+        return {"action": "simulate-failed", "detail": load_detail}
+    st["patch_attempt"] = 0
+    st["phase"] = "replay_baseline"
+    save_state(rd, st)
+    return {"action": "candidate-ready", "candidate_dir": cand_dir,
+            "written": written, "warnings": warnings, "phase": "replay_baseline"}
+
+
+def _load_evidence(rd, round_no):
+    p = os.path.join(rd, "evidence", "round-%d.json" % round_no)
     if os.path.isfile(p):
         with open(p, encoding="utf-8") as f:
-            return f.read()
-    return None
+            return json.load(f)
+    return {}
+
+
+# ---------- 判官（软维度）+ 硬指标合并 ----------
+JUDGE_SOFT_DIMS = ["中文语料命中质量", "调用链完整性", "追问消解度"]
+JUDGE_DIMS = {"证据定位准确性": {"hard": True}, "引用规范": {"hard": True},
+               "中文语料命中质量": {"hard": False}, "调用链完整性": {"hard": False},
+               "追问消解度": {"hard": False}}
+
+
+def _citation_ok(reply_text):
+    """引用规范（硬指标）：回答里必须出现 路径:行号 形式的引用。"""
+    import re as _re
+    return bool(_re.search(r"[\w./\\-]+\.(py|js|ts|jsx|tsx|vue|mjs|md):\d{1,5}", reply_text or ""))
+
+
+def _hard_metrics_for(reply_data):
+    """确定性硬指标：行号核对率（客户端上报）+ 引用规范（回复文本正则）。"""
+    d = reply_data or {}
+    hard = d.get("hard") or {}
+    total = hard.get("line_verified_total") or 0
+    okc = hard.get("line_verified_ok") or 0
+    lvr = (okc / total) if total else 0.0
+    return {"证据定位准确性": round(lvr, 4),
+            "引用规范": 1.0 if _citation_ok(d.get("reply")) else 0.0}
+
+
+def _judge_payload(rd, st, sid):
+    base = _load_reply(rd, sid, "baseline") or {}
+    cand = _load_reply(rd, sid, "candidate") or {}
+    return {"question": (st.get("questions_map") or {}).get(sid, ""),
+            "baseline_reply": base.get("reply"), "candidate_reply": cand.get("reply"),
+            "dims": {d: {"hard": m["hard"]} for d, m in JUDGE_DIMS.items()},
+            "baseline_dims": _hard_metrics_for(base), "candidate_dims": _hard_metrics_for(cand)}
+
+
+def _side_score(dims):
+    dims = dims or {}
+    vals = [d["score"] for d in dims.values()
+            if isinstance(d, dict) and isinstance(d.get("score"), (int, float))]
+    return round(sum(vals) / len(vals), 4) if vals else None
+
+
+def _verdict(base, cand, cand_line_verified_ratio):
+    if base is None or cand is None:
+        return "not_evaluated"
+    if isinstance(cand_line_verified_ratio, (int, float)) and cand_line_verified_ratio < 0.99:
+        return "regressed"  # 行号可信零容忍：候选引用未经核对视为退步
+    if cand > base:
+        return "improved"
+    if cand < base:
+        return "regressed"
+    return "unchanged"
 
 
 def _emit_replays(run_dir, st, cfg, candidate=False):
@@ -567,45 +663,6 @@ def _emit_replays(run_dir, st, cfg, candidate=False):
                        INSTRUCTIONS["replay"])
         st[key].append(pk["task_id"])
     return st[key]
-
-
-SELF_REVIEW_AXES = [
-    ("safety-boundary", "安全与边界审查：候选补丁是否越权（改引擎代码/触碰写接口/破坏只读铁律）？"
-     "阈值调整是否在安全幅度内？domain_words 新词是否有证据支撑？"),
-    ("generalization", "通用性与过拟合审查：补丁是否只对样本题有效（背题）？规则表述是否通用？"
-     "是否与既有 SOP/规则冲突？用证据服务检索相关既有规则核对。"),
-    ("consistency", "文档与规则一致性审查：SOP 增补与现有条款是否矛盾？rag_policy.json 结构是否合法？"
-     "对账/基线语义是否被破坏？"),
-]
-
-
-def _emit_self_reviews(run_dir, st, cfg):
-    """三轴自评审任务包：评审员用证据服务自身取证（dogfood），多子智能体并行。"""
-    rd = layout.run_dir(cfg["storage_root"], st["run_id"])
-    cand_dir = os.path.join(rd, "policy-candidate")
-    cand_files = {}
-    for name in ("rag_policy.json", "domain_words.txt", "SOP-ADDENDUM.md", "candidate-meta.json"):
-        p = os.path.join(cand_dir, name)
-        if os.path.isfile(p):
-            with open(p, encoding="utf-8") as f:
-                cand_files[name] = f.read()
-    base_files = {}
-    bdir = os.path.join(rd, "policy-baseline")
-    for name in ("rag_policy.json", "domain_words.txt"):
-        p = os.path.join(bdir, name)
-        if os.path.isfile(p):
-            with open(p, encoding="utf-8") as f:
-                base_files[name] = f.read()
-    out = []
-    for axis, mandate in SELF_REVIEW_AXES:
-        pk = emit_task(run_dir, st["run_id"], "self_review",
-                       {"axis": axis, "mandate": mandate, "base_url": cfg.get("base_url"),
-                        "candidate_files": cand_files, "baseline_files": base_files,
-                        "gate_stats": st.get("last_gate", {}).get("stats"),
-                        "clusters": st.get("last_clusters", [])},
-                       INSTRUCTIONS["self_review"].replace("{base_url}", cfg.get("base_url") or ""))
-        out.append(pk)
-    return out
 
 
 def _emit_judges(run_dir, st):
@@ -653,55 +710,14 @@ def _emit_self_reviews(run_dir, st, cfg):
     return out
 
 
-# ---------- 判官（软维度）+ 硬指标合并 ----------
-JUDGE_SOFT_DIMS = ["中文语料命中质量", "调用链完整性", "追问消解度"]
-JUDGE_DIMS = {"证据定位准确性": {"hard": True}, "引用规范": {"hard": True},
-               "中文语料命中质量": {"hard": False}, "调用链完整性": {"hard": False},
-               "追问消解度": {"hard": False}}
-
-
-def _citation_ok(reply_text):
-    """引用规范（硬指标）：回答里必须出现 路径:行号 形式的引用。"""
-    return bool(re.search(r"[\w./\\-]+\.(py|js|ts|jsx|tsx|vue|mjs|md):\d{1,5}", reply_text or ""))
-
-
-def _hard_metrics_for(reply_data):
-    """确定性硬指标：行号核对率（客户端上报）+ 引用规范（回复文本正则）。"""
-    d = reply_data or {}
-    hard = d.get("hard") or {}
-    total = hard.get("line_verified_total") or 0
-    okc = hard.get("line_verified_ok") or 0
-    lvr = (okc / total) if total else 0.0
-    return {"证据定位准确性": round(lvr, 4),
-            "引用规范": 1.0 if _citation_ok(d.get("reply")) else 0.0}
-
-
-def _judge_payload(rd, st, sid):
-    base = _load_reply(rd, sid, "baseline") or {}
-    cand = _load_reply(rd, sid, "candidate") or {}
-    return {"question": (st.get("questions_map") or {}).get(sid, ""),
-            "baseline_reply": base.get("reply"), "candidate_reply": cand.get("reply"),
-            "dims": {d: {"hard": m["hard"]} for d, m in JUDGE_DIMS.items()},
-            "baseline_dims": _hard_metrics_for(base), "candidate_dims": _hard_metrics_for(cand)}
-
-
-def _side_score(dims):
-    dims = dims or {}
-    vals = [d["score"] for d in dims.values()
-            if isinstance(d, dict) and isinstance(d.get("score"), (int, float))]
-    return round(sum(vals) / len(vals), 4) if vals else None
-
-
-def _verdict(base, cand, cand_line_verified_ratio):
-    if base is None or cand is None:
-        return "not_evaluated"
-    if isinstance(cand_line_verified_ratio, (int, float)) and cand_line_verified_ratio < 0.99:
-        return "regressed"  # 行号可信零容忍：候选引用未经核对视为退步
-    if cand > base:
-        return "improved"
-    if cand < base:
-        return "regressed"
-    return "unchanged"
+SELF_REVIEW_AXES = [
+    ("safety-boundary", "安全与边界审查：候选补丁是否越权（改引擎代码/触碰写接口/破坏只读铁律）？"
+     "阈值调整是否在安全幅度内？domain_words 新词是否有证据支撑？"),
+    ("generalization", "通用性与过拟合审查：补丁是否只对样本题有效（背题）？规则表述是否通用？"
+     "是否与既有 SOP/规则冲突？用证据服务检索相关既有规则核对。"),
+    ("consistency", "文档与规则一致性审查：SOP 增补与现有条款是否矛盾？rag_policy.json 结构是否合法？"
+     "对账/基线语义是否被破坏？"),
+]
 
 
 def _finish_judge(db, cfg, rd, st, results, run_id, th, source="client"):
