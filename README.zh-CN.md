@@ -68,6 +68,9 @@ MCP 客户端配置（让模型拿到全部证据工具，而不只是图谱）�
 - [架构与设计说明（中文）](./docs/ARCHITECTURE.zh-CN.md)——双引擎设计、行号可信体系、RAG 打分与 OOV 算法、卡死检测、安全设计
 - [部署与运维手册（中文）](./docs/DEPLOY.zh-CN.md)
 - [Skill SOP](./skills/code-evidence/SKILL.md)——AI 加载的操作手册（触发条件、查询词改写、行号标记语义、引用格式、多子智能体 fan-out 规则）
+- [向量模型配置指南](./docs/EMBEDDING.zh-CN.md)——云端 API / 本地 Ollama / 零密钥 mock
+- [四端接入指南（ZCode / Claude Code / DeepSeek Harness / Codex）](./docs/CLIENTS.zh-CN.md)
+- [第三方组件声明与许可边界](./THIRD-PARTY-NOTICES.md)
 
 ## 环境要求
 
@@ -76,10 +79,10 @@ MCP 客户端配置（让模型拿到全部证据工具，而不只是图谱）�
 | Node.js | ≥ 24 | 守护进程 + GitNexus CLI + MCP 服务器 |
 | Python | ≥ 3.11（3.13 实测） | 检索服务（安装器自动建 venv） |
 | Git | 近期版本 | 只读使用 |
-| GitNexus CLI | 1.6.12 | 公网 npm 包，安装器自动装 |
+| GitNexus CLI | 1.6.12 | 公网 npm 包，安装器自动装——**PolyForm Noncommercial 许可**（非商业使用自由；商用需作者授权，见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)） |
 | MySQL 8.x | 可选 | 仅 RAG 镜像/审计——没有也能跑（降级为 WARNING） |
 | Embedding API | 任何 OpenAI 兼容 `/embeddings` | 自备 URL/模型/密钥/维度 |
 
 ## 许可
 
-MIT，见 [LICENSE](./LICENSE)。GitNexus 是独立的 npm 包，遵循其自身许可。
+**AGPL-3.0-or-later**，见 [LICENSE](./LICENSE)。有意选择强传染：若你修改本服务并通过网络向用户提供，第 13 条要求你向这些用户提供修改后的完整源码。GitNexus 是独立的 npm 包，许可证为 PolyForm Noncommercial（商用需作者授权——见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)）。

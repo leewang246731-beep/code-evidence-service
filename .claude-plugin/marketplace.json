@@ -6,7 +6,7 @@
     {
       "name": "code-evidence",
       "source": "./",
-      "description": "Skill + MCP wiring for the local code evidence service (9999). Install the service first: node install/install.mjs",
+      "description": "AI skill (SOP) for the local code evidence service (9999); MCP wiring instructions included in docs/CLIENTS.zh-CN.md. Install the service first: node install/install.mjs",
       "version": "1.0.0"
     }
   ]

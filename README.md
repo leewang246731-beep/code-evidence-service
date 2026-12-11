@@ -71,6 +71,9 @@ MCP client config (gives the model ALL evidence tools, not just the graph):
 - [中文架构与设计说明](./docs/ARCHITECTURE.zh-CN.md) — full design (dual engine, srcloc line-verification system, RAG scoring/OOV algorithms, stall detection, security)
 - [中文部署与运维手册](./docs/DEPLOY.zh-CN.md)
 - [Skill SOP](./skills/code-evidence/SKILL.md) — the operating manual your AI loads (triggers, query rewriting, line-mark semantics, citation format, multi-subagent fan-out rules)
+- [Embedding configuration guide](./docs/EMBEDDING.zh-CN.md) — cloud API / local Ollama / zero-key mock
+- [Per-client integration (ZCode / Claude Code / DeepSeek Harness / Codex)](./docs/CLIENTS.zh-CN.md)
+- [Third-party notices & license boundaries](./THIRD-PARTY-NOTICES.md)
 
 ## Requirements
 
@@ -79,10 +82,13 @@ MCP client config (gives the model ALL evidence tools, not just the graph):
 | Node.js | ≥ 24 | daemon + GitNexus CLI + MCP server |
 | Python | ≥ 3.11 (3.13 tested) | RAG service (venv created by installer) |
 | Git | any recent | read-only usage |
-| GitNexus CLI | 1.6.12 | public npm, installed by the installer |
+| GitNexus CLI | 1.6.12 | public npm, installed by the installer — **PolyForm Noncommercial license** (noncommercial use free; commercial use needs author consent, see [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)) |
 | MySQL 8.x | optional | RAG mirror/audit only — service degrades gracefully without it |
 | Embedding API | any OpenAI-compatible `/embeddings` | you provide URL/model/key/dims |
 
 ## License
 
-MIT — see [LICENSE](./LICENSE). GitNexus is a separate npm package under its own license.
+**AGPL-3.0-or-later** — see [LICENSE](./LICENSE). Strong copyleft by design: if you modify
+this service and offer it to users over a network, Section 13 requires you to offer those
+users the modified source. GitNexus is a separate npm package under its own license
+(PolyForm Noncommercial — see [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)).

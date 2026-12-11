@@ -7,11 +7,11 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ALLOWED = new Set(['scripts/secret-scan.mjs', 'docs/PACKAGE-README.zh-CN.md']);
+const ALLOWED = new Set(['scripts/secret-scan.mjs']);
 const PATTERNS = [
   [/hydsoft/i, 'personal username'],
   [/wxid_/i, 'wechat id'],
-  [/(skills_self_evolving|report_qualification|skill_rc_|ops_console|qiudebug)/i, 'internal project/branch name'],
+  [/(skills_self_evolving|report_qualification|skill_rc_|ops_console|ops-console|qiudebug|translation-merge|translation_skill|temp-new-skills|structured-result-api)/i, 'internal project/branch name'],
   [/[A-Za-z]:\\?(gitnexus-offline|gitnexus-daemon|pyenv|rea-samples|tools\\ghidra|tools\\jdk)/i, 'local absolute path'],
   [/sk-[A-Za-z0-9]{16,}/, 'API key literal'],
   [/(api[_-]?key|password|token)\s*[:=]\s*['"][^'"\s]{8,}['"]/i, 'hardcoded credential'],

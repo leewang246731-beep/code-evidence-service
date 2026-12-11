@@ -34,7 +34,8 @@ import process from 'node:process';
 import { EOL } from 'node:os';
 
 const BASE = (process.env.EVIDENCE_BASE_URL || 'http://127.0.0.1:9999').replace(/\/+$/, '');
-const TIMEOUT_MS = Number(process.env.EVIDENCE_TIMEOUT_MS || 120000);
+const _t = Number(process.env.EVIDENCE_TIMEOUT_MS);
+const TIMEOUT_MS = Number.isFinite(_t) && _t > 0 ? _t : 120000;
 const MAX_OUT = 50000; // keep MCP responses context-friendly; evidence service already bounds most payloads
 
 function j(o) { return JSON.stringify(o); }
@@ -50,12 +51,18 @@ async function callApi(method, urlPath, { query = {}, body = null, timeoutMs = T
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const resp = await fetch(u, {
-      method,
-      headers: body ? { 'content-type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-      signal: ctrl.signal,
-    });
+    let resp;
+    try {
+      resp = await fetch(u, {
+        method,
+        headers: body ? { 'content-type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      if (e.name === 'AbortError') throw new Error('evidence service timed out after ' + timeoutMs + 'ms (tune EVIDENCE_TIMEOUT_MS; /evidence can take 5-30s)');
+      throw new Error('cannot reach evidence service at ' + BASE + ': ' + e.message);
+    }
     const text = await resp.text();
     let parsed = null;
     try { parsed = JSON.parse(text); } catch { parsed = text; }
@@ -101,7 +108,7 @@ const TOOLS = [
       },
       additionalProperties: false,
     },
-    run: async (a) => callApi('GET', '/evidence', { query: { branch: requireBranch(a), q: a.q } }, ),
+    run: async (a) => callApi('GET', '/evidence', { query: { branch: requireBranch(a), q: a.q } }),
   },
   {
     name: 'evidence_context',
@@ -164,7 +171,10 @@ const TOOLS = [
       properties: { branch: { type: 'string' }, log: { type: 'string', description: 'log/stack text (max 5MB)' } },
       additionalProperties: false,
     },
-    run: async (a) => callApi('POST', '/runtime', { body: { branch: requireBranch(a), log: a.log } }),
+    run: async (a) => {
+      if (typeof a.log === 'string' && a.log.length > 5_000_000) throw new Error('log exceeds the 5MB service limit — truncate before sending');
+      return callApi('POST', '/runtime', { body: { branch: requireBranch(a), log: a.log } });
+    },
   },
   {
     name: 'evidence_review',
@@ -184,7 +194,11 @@ const TOOLS = [
       properties: { repo: { type: 'string', description: 'index alias (the /rag repo name)' }, q: { type: 'string' }, top_k: { type: 'number' }, mode: { type: 'string', description: 'hybrid | exact' }, raw: { type: 'string', description: '"1" to bypass relevance filtering (calibration/debug)' } },
       additionalProperties: false,
     },
-    run: async (a) => callApi('GET', '/rag/search', { query: { repo: a.repo, q: a.q, top_k: a.top_k, mode: a.mode, raw: a.raw } }),
+    run: async (a) => {
+      if (!a?.repo) throw new Error("missing required parameter 'repo' (index alias)");
+      if (!a?.q) throw new Error("missing required parameter 'q'");
+      return callApi('GET', '/rag/search', { query: { repo: a.repo, q: a.q, top_k: a.top_k, mode: a.mode, raw: a.raw } });
+    },
   },
   {
     name: 'evidence_artifact',
@@ -217,6 +231,9 @@ const HANDLERS = {
   ping: () => ({}),
   'tools/list': () => ({ tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) }),
   'tools/call': async (p) => {
+    if (!TOOLS.some((t) => t.name === p?.name)) {
+      return { error: { code: -32602, message: 'unknown tool: ' + p?.name } };
+    }
     try {
       const content = await callTool(p?.name, p?.arguments);
       return { content: content.content, isError: false };
@@ -238,7 +255,7 @@ process.stdin.on('data', (chunk) => {
     let msg;
     try { msg = JSON.parse(line); } catch { errLog(`bad json line ignored`); continue; }
     const { id, method, params } = msg;
-    if (method === 'notifications/initialized' || (typeof method === 'string' && method.startsWith('notifications/'))) continue;
+    if (id === undefined || (typeof method === 'string' && method.startsWith('notifications/'))) continue;
     const handler = HANDLERS[method];
     if (!handler) { out({ jsonrpc: '2.0', id, error: { code: -32601, message: `method not found: ${method}` } }); continue; }
     Promise.resolve(handler(params))

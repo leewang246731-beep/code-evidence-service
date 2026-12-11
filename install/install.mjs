@@ -3,18 +3,19 @@
 //  Code Evidence Service — one-click installer (cross-platform, zero deps)
 //
 //  Usage:
-//    node install/install.mjs                     # interactive wizard
+//    node install/install.mjs                     # interactive wizard (TTY)
 //    node install/install.mjs --dry-run           # check environment only, write nothing
-//    node install/install.mjs --root D:\evidence  # non-interactive with explicit root
-//    node install/install.mjs --branches my.json  # non-interactive, take branch list from a file
+//    node install/install.mjs --root D:\evidence  # explicit install root
+//    node install/install.mjs --branches my.json  # non-interactive, branch list from a file
 //
 //  What it does:
 //    1. preflight checks        : Node >= 24, Git, Python >= 3.11, npm
 //    2. npm install -g gitnexus@1.6.12   (public npm package, exact version the service is tested with)
 //    3. python venv + pip deps  : jieba rank-bm25 chromadb pymysql pypdf python-docx numpy
-//    4. scaffold install root   : daemon/ (service code + rendered config), pyenv/, logs, run
+//    4. scaffold install root   : daemon/ (service code + rendered config), pyenv/
 //    5. render secrets.env      : paths auto-filled; you only paste embedding url/model/key/dims (+ optional MySQL)
-//    6. optional                : Windows autostart registration, AI-skill installation, MCP snippet
+//    6. optional                : Windows autostart registration, multi-client skill installation
+//                                 (Claude Code / ZCode / Codex / DeepSeek Harness), MCP snippet
 //    7. verify                  : node --check on daemon.js, python -m unittest for RAG tests
 //
 //  It never touches your git repositories (the service itself is strictly read-only too).
@@ -59,13 +60,12 @@ Options:
   --dry-run           check the environment and print the plan; write nothing
   --yes               non-interactive: never prompt, take defaults
   --no-autostart      skip Windows logon-task registration
-  --no-skill          skip AI-skill installation (ZCode / Claude Code skills dir)
+  --no-skill          skip AI-skill installation (ZCode / Claude Code / Codex / DSH)
 `);
 }
 
 // ---------- helpers ----------
 const isWin = process.platform === 'win32';
-let failures = 0;
 function step(n, msg) { console.log(`\n[${n}] ${msg}`); }
 function ok(msg) { console.log(`  ✓ ${msg}`); }
 function warn(msg) { console.log(`  ! ${msg}`); }
@@ -83,7 +83,6 @@ function firstLine(s) { return (s || '').split(/\r?\n/)[0].trim(); }
 function ask(rl, q, def = '') {
   return new Promise((res) => rl.question(`${q}${def ? ` [${def}]` : ''}: `, (a) => res((a || def).trim())));
 }
-
 function checkVersion(v, minMajor, minMinor = 0) {
   const m = /v?(\d+)\.(\d+)\.(\d+)/.exec(v || '');
   if (!m) return false;
@@ -95,7 +94,7 @@ function checkVersion(v, minMajor, minMinor = 0) {
 async function main() {
   console.log('=== Code Evidence Service installer ===');
   console.log(`repo: ${REPO}`);
-  const plan = { writes: [] };
+  const plan = {};
 
   // ---- [1] preflight -----------------------------------------------------
   step(1, 'Environment preflight');
@@ -118,7 +117,7 @@ async function main() {
     const r = runShell(`${c} --version`);
     const m = /(\d+)\.(\d+)\.(\d+)/.exec(firstLine(r.stdout));
     if (r.code === 0 && m && checkVersion(`${m[1]}.${m[2]}.${m[3]}`, 3, 11)) {
-      pyCmd = `${c} --version`.replace(' --version', '');
+      pyCmd = c;
       pyV = firstLine(r.stdout).replace(/^Python\s*/i, '');
       break;
     }
@@ -131,8 +130,19 @@ async function main() {
   if (npm.code !== 0) die('npm not found (should ship with Node.js).');
   ok(`npm ${firstLine(npm.stdout)}`);
 
-  // ---- [2] install root --------------------------------------------------
+  // ---- [2] install root + port sanity -------------------------------------
+  for (const [label, v] of [['--port', flags.port], ['--rag-port', flags.ragPort]]) {
+    if (v !== undefined && (!Number.isInteger(Number(v)) || Number(v) < 1 || Number(v) > 65535)) {
+      die(label + ' must be an integer 1..65535, got: ' + v);
+    }
+  }
+  if (flags.port && flags.ragPort && Number(flags.port) === Number(flags.ragPort)) die('--port and --rag-port must differ');
   step(2, 'Install root');
+  // reject shell metacharacters in --root: parts of it end up inside quoted shell
+  // command strings (venv/pip/node-check); spaces are fine, these chars are not.
+  if (flags.root && /[&|;$<>"'`]/.test(flags.root)) {
+    die("--root contains shell metacharacters (& | ; $ < > quote backtick) — choose a plain path (spaces are fine)");
+  }
   const root = path.resolve(flags.root || path.join(process.cwd(), 'evidence-service'));
   console.log(`  root: ${root}`);
   if (fs.existsSync(path.join(root, 'daemon', 'daemon.js')) && !flags.dryRun) {
@@ -181,7 +191,7 @@ async function main() {
     const r2 = fs.existsSync(reqs)
       ? runShell(`"${pyExe}" -m pip install -q -r "${reqs}"`)
       : runShell(`"${pyExe}" -m pip install -q jieba rank-bm25 chromadb==1.5.9 pymysql pypdf python-docx numpy`);
-    if (r2.code !== 0) die(`pip install failed: ${firstLine(r2.stderr)}`);
+    if (r2.code !== 0) die(`pip install failed: ${firstLine(r2.stderr)} (hint: behind a proxy, try no_proxy=pypi.org,files.pythonhosted.org or PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple)`);
     ok('python deps installed (jieba, rank-bm25, chromadb, pymysql, pypdf, python-docx, numpy)');
   } else ok('(dry-run) would pip install jieba rank-bm25 chromadb==1.5.9 pymysql pypdf python-docx numpy');
 
@@ -198,16 +208,12 @@ async function main() {
     } catch (e) {
       die(`cannot read --branches file "${flags.branches}": ${e.message}`);
     }
-    if (!Array.isArray(branches.branches)) die('--branches file must be an object like branches.example.json');
+    if (!branches || !Array.isArray(branches.branches)) die('--branches file must be an object like branches.example.json');
   } else if (!flags.yes && !flags.dryRun && process.stdin.isTTY) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    branches = { ...(JSON.parse(fs.readFileSync(path.join(CONFIG_SRC, 'branches.example.json'), 'utf8'))) };
-    branches.host = '127.0.0.1';
-    branches.port = Number(port);
-    branches.ragPort = Number(ragPort);
+    branches = JSON.parse(fs.readFileSync(path.join(CONFIG_SRC, 'branches.example.json'), 'utf8'));
     branches.branches = [];
     console.log('  Interactive branch wizard (empty branch name to finish).');
-    console.log('  Tip: press Enter to accept defaults. You can also edit <root>\\daemon\\branches.json later.');
     let slot = 65; // 'A'
     for (;;) {
       const br = await ask(rl, `branch name (e.g. origin branch like feature/x) [slot ${String.fromCharCode(slot)}]`, '');
@@ -226,6 +232,11 @@ async function main() {
   if (!flags.dryRun) {
     fs.mkdirSync(daemonHome, { recursive: true });
     for (const d of ['logs', 'run', 'data']) fs.mkdirSync(path.join(daemonHome, d), { recursive: true });
+    // preserve user-edited files when reinstalling over an existing deployment
+    for (const keep of ['secrets.env', 'branches.json']) {
+      const p = path.join(daemonHome, keep);
+      if (fs.existsSync(p)) fs.copyFileSync(p, p + '.user.bak');
+    }
     // copy service code
     fs.cpSync(path.join(SERVICE_SRC, 'daemon.js'), path.join(daemonHome, 'daemon.js'));
     fs.cpSync(path.join(SERVICE_SRC, 'lib'), path.join(daemonHome, 'lib'), { recursive: true });
@@ -248,11 +259,11 @@ async function main() {
     }
     // storage parent directories must exist (config validation requires it)
     for (const b of rendered.branches || []) {
-      if (b.storage) fs.mkdirSync(path.dirname(path.resolve(b.storage)), { recursive: true });
+      if (b.storage && !b.storage.includes('<')) fs.mkdirSync(path.dirname(path.resolve(b.storage)), { recursive: true });
     }
     rendered.host = '127.0.0.1';
-    rendered.port = Number(port);
-    rendered.ragPort = Number(ragPort);
+    rendered.port = Number(flags.port || branches?.port || port);
+    rendered.ragPort = Number(flags.ragPort || branches?.ragPort || ragPort);
     rendered.nodeExe = '${GITNEXUS_NODE_EXE}';
     rendered.gitnexusCli = '${GITNEXUS_CLI_JS}';
     rendered.logDir = '${GITNEXUS_DAEMON_HOME}/logs';
@@ -264,11 +275,11 @@ async function main() {
     fs.writeFileSync(path.join(daemonHome, 'branches.json'), JSON.stringify(rendered, null, 2) + '\n');
     // render rag_config.json
     const ragT = JSON.parse(fs.readFileSync(path.join(CONFIG_SRC, 'rag_config.example.json'), 'utf8'));
-    ragT.port = Number(ragPort);
+    ragT.port = Number(flags.ragPort || branches?.ragPort || ragPort);
     ragT.chromaDir = '${GITNEXUS_DAEMON_HOME}/rag/chroma-data';
     if (branches) ragT.repos = branches.branches.map((b) => ({ repo: b.name, worktree: b.worktree, branch: b.branch }));
     fs.writeFileSync(path.join(daemonHome, 'rag', 'rag_config.json'), JSON.stringify(ragT, null, 2) + '\n');
-    // layers
+    // layers + glossary seed
     fs.cpSync(path.join(CONFIG_SRC, 'layers.example.json'), path.join(daemonHome, 'layers.json'));
     // render secrets.env (paths filled; keys left as placeholders)
     let sec = fs.readFileSync(path.join(CONFIG_SRC, 'secrets.env.example'), 'utf8');
@@ -284,14 +295,26 @@ async function main() {
       const ragCmd = fs.readFileSync(path.join(CONFIG_SRC, 'rag-server.example.cmd'), 'utf8')
         .replaceAll('<DAEMON_HOME>', daemonHome).replaceAll('<PYTHON_EXE>', plan.pyExe);
       fs.writeFileSync(path.join(daemonHome, 'rag', 'rag-server.cmd'), ragCmd);
-      const mcpCmd = fs.readFileSync(path.join(CONFIG_SRC, 'gitnexus-mcp.example.cmd'), 'utf8')
-        .replaceAll('<OFFLINE_HOME>', path.join(root, 'gn-offline')).replaceAll('<DAEMON_HOME>', daemonHome)
-        .replaceAll('<EMBEDDING_BASE_URL>', '${GITNEXUS_EMBEDDING_URL}');
-      fs.writeFileSync(path.join(daemonHome, 'gitnexus-mcp.cmd'), mcpCmd);
+      // GitNexus MCP launcher for the npm-install layout (node + resolved cli.js).
+      // The offline-package template in config/ is only for offline GitNexus distributions.
+      const gnLauncher = [
+        '@echo off',
+        'rem GitNexus MCP stdio launcher (npm install layout). The embedding key comes from',
+        'rem secrets.env next to this script via load-env.cmd - never stored here.',
+        'setlocal disableDelayedExpansion',
+        'set "DAEMON_HOME=' + daemonHome + '"',
+        'if exist "%DAEMON_HOME%\\load-env.cmd" call "%DAEMON_HOME%\\load-env.cmd"',
+        'set "GITNEXUS_NO_UPDATE_NOTIFIER=1"',
+        'set "GITNEXUS_FTS_CJK_SEGMENTATION=none"',
+        'if not "%~1"=="" set "GITNEXUS_MCP_DEFAULT_REPO=%~1"',
+        '"' + plan.nodeExe + '" "' + plan.cliJs + '" mcp %*',
+        'endlocal',
+      ].join('\r\n');
+      fs.writeFileSync(path.join(daemonHome, 'gitnexus-mcp.cmd'), gnLauncher);
     }
     ok(`service deployed to ${daemonHome}`);
     if (!branches) warn('branches.json is still the EXAMPLE file — edit it, then rerun: node daemon.js check');
-    warn('secrets.env: paste your embedding url / model / key / dims (any OpenAI-compatible /embeddings). MySQL is optional.');
+    warn('secrets.env: paste your embedding url / model / key / dims (any OpenAI-compatible /embeddings). MySQL is optional. See docs/EMBEDDING.zh-CN.md');
   } else {
     ok('(dry-run) would deploy service + rendered branches.json / rag/rag_config.json / secrets.env to ' + daemonHome);
   }
@@ -306,25 +329,46 @@ async function main() {
     ok(`autostart script copied: ${ps} (run it with -DaemonHome -NodeExe -PythonExe to register logon tasks)`);
   }
   if (!flags.noSkill && !flags.dryRun) {
+    // multi-client skill installation: Claude Code / ZCode / Codex / DeepSeek Harness
+    const skillSrc = path.join(REPO, 'skills', 'code-evidence');
     const targets = [
-      path.join(os.homedir(), '.claude', 'skills', 'code-evidence'),
-      path.join(os.homedir(), '.zcode', 'skills', 'code-evidence'),
+      ['Claude Code', path.join(os.homedir(), '.claude', 'skills', 'code-evidence')],
+      ['ZCode', path.join(os.homedir(), '.zcode', 'skills', 'code-evidence')],
+      ['Codex', path.join(os.homedir(), '.codex', 'skills', 'code-evidence')],
     ];
-    let done = 0;
-    for (const t of targets) {
-      try { fs.cpSync(path.join(REPO, 'skills', 'code-evidence'), t, { recursive: true }); done++; } catch { /* ignore */ }
+    // DeepSeek Harness: detect common install roots, copy into its skills dir when found
+    const dshCandidates = [
+      process.env.DSH_HOME,
+      path.join(process.env.USERPROFILE || os.homedir(), 'DeepSeekHarness'),
+      'D:\\DeepSeekHarness',
+    ].filter(Boolean);
+    for (const c of dshCandidates) {
+      if (fs.existsSync(c)) targets.push(['DeepSeek Harness', path.join(c, 'skills', 'code-evidence')]);
     }
-    ok(done ? `skill copied to ${done} client skill dir(s)` : 'skill copy skipped (no known skills dir)');
+    let done = 0;
+    const installed = [];
+    for (const [label, t] of targets) {
+      try { fs.cpSync(skillSrc, t, { recursive: true }); done++; installed.push(label); } catch { /* ignore */ }
+    }
+    ok(done ? `skill copied to ${done} client(s): ${installed.join(', ')}` : 'skill copy skipped (no known skills dir)');
+    if (!installed.includes('DeepSeek Harness')) {
+      console.log(`  (DeepSeek Harness: skills dir not auto-detected — copy ${skillSrc} into your DSH skills directory manually, see docs/CLIENTS.zh-CN.md)`);
+    }
   }
   if (!flags.dryRun) {
     fs.cpSync(path.join(REPO, 'mcp', 'evidence-mcp.mjs'), path.join(daemonHome, 'evidence-mcp.mjs'));
-    console.log(`  MCP (new, full dual-path evidence): add to your MCP client config:
-    {
-      "mcpServers": {
-        "code-evidence": { "command": "${plan.nodeExe}", "args": ["${path.join(daemonHome, 'evidence-mcp.mjs')}"],
-                           "env": { "EVIDENCE_BASE_URL": "http://127.0.0.1:${port}" } }
-      }
-    }`);
+    const mcpJson = JSON.stringify({
+      mcpServers: {
+        'code-evidence': {
+          command: plan.nodeExe,
+          args: [path.join(daemonHome, 'evidence-mcp.mjs')],
+          env: { EVIDENCE_BASE_URL: `http://127.0.0.1:${port}` },
+        },
+      },
+    }, null, 2);
+    fs.writeFileSync(path.join(root, 'mcp-config-snippet.json'), mcpJson + '\n');
+    console.log(`  MCP (full dual-path evidence) — snippet written to ${path.join(root, 'mcp-config-snippet.json')}`);
+    console.log(`  Per-client wiring (Claude Code / ZCode / Codex / DeepSeek Harness): docs/CLIENTS.zh-CN.md`);
   }
 
   // ---- [7] verify --------------------------------------------------------
@@ -334,24 +378,25 @@ async function main() {
     const c1 = runShell(`"${plan.nodeExe}" --check "${daemonJs}"`);
     if (c1.code !== 0) die(`daemon.js syntax check failed: ${firstLine(c1.stderr)}`);
     ok('daemon.js syntax OK');
-    const c2 = runShell(`"${plan.pyExe}" -m unittest discover -s "${path.join(daemonHome, 'rag')}" -p "test_*.py" -v`);
-    ok(c2.code === 0 ? 'RAG python unit tests passed' : `RAG unit tests exited ${c2.code} (see output above)`);
+    const c2 = runShell(`"${plan.pyExe}" -m unittest discover -s "${path.join(daemonHome, 'rag')}" -p "test_*.py"`);
+    ok(c2.code === 0 ? 'RAG python unit tests passed' : `RAG unit tests exited ${c2.code} (see output above; test_rag auto-skips before deployment)`);
     console.log(`
 === NEXT STEPS ===
-  1) edit ${path.join(daemonHome, 'secrets.env')}  → paste GITNEXUS_EMBEDDING_URL / MODEL / API_KEY / DIMS (MySQL optional)
+  1) edit ${path.join(daemonHome, 'secrets.env')}  → paste GITNEXUS_EMBEDDING_URL / MODEL / API_KEY / DIMS (docs/EMBEDDING.zh-CN.md; MySQL optional)
   2) edit ${path.join(daemonHome, 'branches.json')}  → your branches (skip if the wizard already wrote it)
   3) validate:  node daemon.js check         (in ${daemonHome})
   4) start RAG (win):  rag\\rag-server.cmd     (or: ${plan.pyExe} rag\\rag_server.py)
   5) start daemon:     node daemon.js         (or register autostart)
   6) verify:  curl http://127.0.0.1:${port}/status
               curl -G --data-urlencode "branch=<your-branch>" --data-urlencode "q=<keyword>" http://127.0.0.1:${port}/evidence
+  7) MCP config snippet: ${path.join(root, 'mcp-config-snippet.json')}  (per-client: docs/CLIENTS.zh-CN.md)
 `);
   } else {
     ok('(dry-run) verification would run: node --check daemon.js + python -m unittest (rag)');
     console.log('\n(dry-run) no files were written. Re-run without --dry-run to install.');
   }
 
-  console.log(`\n=== ${flags.dryRun ? 'DRY-RUN COMPLETE' : 'INSTALL COMPLETE'} (${failures} hard failures) ===`);
+  console.log(`\n=== ${flags.dryRun ? 'DRY-RUN COMPLETE' : 'INSTALL COMPLETE'} ===`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

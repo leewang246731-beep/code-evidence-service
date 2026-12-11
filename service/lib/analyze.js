@@ -117,7 +117,7 @@ function cleanupAnalyzeLogs(logDir, keepDays = LOG_KEEP_DAYS, now = Date.now()) 
 // analyze 参数：--skip-fts / --embeddings 由每分支 skipFts / embeddings 配置控制。
 //   skipFts: 个别仓库的 FTS 构建在本机死锁（代价：失去 GitNexus 关键词通道）。
 //   embeddings=false: CLI 1.6.12 对部分仓库的全量构建会在 embedding 阶段冻结（2026-12-09
-//     translation-merge 实测 7/7 冻结、CPU 零活动且无网络连接；关掉 embedding 后 6 分钟建成）。
+//     branch-A 全量构建实测 7/7 冻结、CPU 零活动且无网络连接；关掉 embedding 后 6 分钟建成）。
 //     代价是该分支失去 GitNexus 向量语义通道；/grep、RAG 中文检索、图查询均不受影响。
 function analyzeArgs(cfg, branch) {
   const args = [
@@ -127,7 +127,7 @@ function analyzeArgs(cfg, branch) {
   ];
   if (branch.embeddings !== false) args.push('--embeddings', '0');
   if (branch.skipFts === true) args.push('--skip-fts');
-  // 解析缓存回放在本机存在冻结形态（ops-console 2026-12-09 实测：--no-parse-cache 后一次通过），
+  // 解析缓存回放在本机存在冻结形态（project-X 2026-12-09 实测：--no-parse-cache 后一次通过），
   // 反复强杀后缓存状态可疑的分支建议开启；代价是全量重解析，构建变慢。
   if (branch.noParseCache === true) args.push('--no-parse-cache');
   return args;
@@ -215,7 +215,7 @@ function analyzeBranch(cfg, branch, logPath) {
 }
 
 // embeddings sync：独立于 analyze 的向量补齐通路。CLI 1.6.12 的 analyze embedding 阶段在本机
-// 存在启动即冻结的 bug（2026-12-09 translation-merge 实测 7/7，CPU 零活动且无网络连接），
+// 存在启动即冻结的 bug（2026-12-09 branch-A 实测 7/7，CPU 零活动且无网络连接），
 // 而 `gitnexus embeddings sync` 带检查点、可断点续跑、实测稳定（23,516 节点全程无冻结）。
 // 用于 embeddings=false 的分支：analyze 成功后补向量，保住语义检索通道。
 function syncEmbeddings(cfg, branch, logPath) {

@@ -23,8 +23,8 @@ import crypto from 'node:crypto';
 const PORT = Number(process.env.MOCK_PORT || 19777);
 const DIMS = Number(process.env.MOCK_DIMS || 64);
 
-function embed(text) {
-  const v = new Array(DIMS).fill(0);
+function embed(text, dims = DIMS) {
+  const v = new Array(dims).fill(0);
   const t = String(text).toLowerCase().replace(/\s+/g, ' ');
   // char bigrams (works for CJK and latin) + word tokens
   const grams = [];
@@ -32,7 +32,7 @@ function embed(text) {
   for (const w of t.split(' ')) if (w) grams.push('w:' + w);
   for (const g of grams) {
     const h = crypto.createHash('sha1').update(g).digest();
-    const idx = ((h[0] << 8) | h[1]) % DIMS;
+    const idx = ((h[0] << 8) | h[1]) % v.length;
     v[idx] += 1;
   }
   const norm = Math.sqrt(v.reduce((s, x) => s + x * x, 0)) || 1;
@@ -51,12 +51,13 @@ const server = http.createServer((req, res) => {
     return;
   }
   let body = '';
-  req.on('data', (c) => { body += c; if (body.length > 20e6) req.destroy(); });
+  req.on('data', (c) => { body += c; if (body.length > 20e6) { res.writeHead(413, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'request body too large (20MB limit)' })); req.destroy(); return; } });
   req.on('end', () => {
     try {
       const parsed = JSON.parse(body || '{}');
       const inputs = Array.isArray(parsed.input) ? parsed.input : [String(parsed.input ?? '')];
-      const data = inputs.map((text, index) => ({ object: 'embedding', index, embedding: embed(text) }));
+      const dims = Number.isInteger(parsed.dimensions) && parsed.dimensions >= 1 && parsed.dimensions <= 65536 ? parsed.dimensions : DIMS;
+      const data = inputs.map((text, index) => ({ object: 'embedding', index, embedding: embed(text, dims) }));
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ object: 'list', model: parsed.model || 'mock-embed', data, usage: { prompt_tokens: 0, total_tokens: 0 } }));
     } catch (e) {
@@ -66,4 +67,5 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, '127.0.0.1', () => console.log(`mock embedding server on http://127.0.0.1:${PORT} (dims=${DIMS})`));
+server.on('error', (e) => { console.error('mock embedding server failed: ' + e.message + ' (port ' + PORT + ' in use? set MOCK_PORT)'); process.exit(1); });
+server.listen(PORT, '127.0.0.1', () => console.log('mock embedding server on http://127.0.0.1:' + PORT + ' (dims=' + DIMS + '; float arrays only, encoding_format=base64 not supported)'));

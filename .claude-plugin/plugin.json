@@ -3,5 +3,5 @@
   "version": "1.0.0",
   "description": "AI skill + MCP tools for the local code evidence service (GitNexus graph + Chinese RAG, strictly read-only).",
   "author": { "name": "leewang246731-beep" },
-  "license": "MIT"
+  "license": "AGPL-3.0-or-later"
 }

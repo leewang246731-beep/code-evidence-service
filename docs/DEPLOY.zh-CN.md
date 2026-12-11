@@ -13,7 +13,7 @@
 | Node.js | 24.x | 建议使用 GitNexus 离线包自带的 Node，避免 PATH 漂移 |
 | GitNexus | CLI 1.6.12 离线包 | 包含 `node.exe`、`dist/cli/index.js`、模型缓存目录 |
 | Python | 3.13.x 虚拟环境 | 安装 `jieba rank-bm25 chromadb pymysql pypdf python-docx numpy` |
-| MySQL | 8.4.x | 库名 `gitnexus_rag`（服务会自动建表） |
+| MySQL | 8.4.x（可选，仅 RAG 镜像/审计；缺省降级运行） | 库名 `gitnexus_rag`（服务会自动建表） |
 | Git | 系统安装版 | 守护进程用绝对路径调用 |
 | Embedding 服务 | OpenAI 兼容 `/embeddings` | 模型与维度需与配置一致（示例 1024 维） |
 | 分支工作区 | 每个分支一个**专用** worktree | 不要用开发者日常编辑目录 |
@@ -60,11 +60,11 @@
 ### 2.1 复制模板
 
 ```cmd
-copy 03-配置模板\branches.example.json   <DAEMON_HOME>\branches.json
-copy 03-配置模板\rag_config.example.json <DAEMON_HOME>\rag\rag_config.json
-copy 03-配置模板\layers.example.json     <DAEMON_HOME>\layers.json
-copy 03-配置模板\rag-server.example.cmd  <DAEMON_HOME>\rag\rag-server.cmd
-copy 03-配置模板\secrets.env.example     <DAEMON_HOME>\secrets.env
+copy config（开源仓库）\branches.example.json   <DAEMON_HOME>\branches.json
+copy config（开源仓库）\rag_config.example.json <DAEMON_HOME>\rag\rag_config.json
+copy config（开源仓库）\layers.example.json     <DAEMON_HOME>\layers.json
+copy config（开源仓库）\rag-server.example.cmd  <DAEMON_HOME>\rag\rag-server.cmd
+copy config（开源仓库）\secrets.env.example     <DAEMON_HOME>\secrets.env
 ```
 
 ### 2.2 替换占位符
@@ -157,7 +157,7 @@ GET /evidence?branch=<BRANCH_A>&q=<任意业务词>
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File `
-  <包目录>\03-配置模板\install-autostart.example.ps1 `
+  <包目录>\config（开源仓库）\install-autostart.example.ps1 `
   -DaemonHome "<DAEMON_HOME>" `
   -NodeExe "<GITNEXUS_NODE_EXE>" `
   -PythonExe "<GITNEXUS_PYTHON_EXE>"
@@ -178,7 +178,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
 
 ## 5. 接入 MCP（可选）
 
-1. 复制 `03-配置模板\gitnexus-mcp.example.cmd` 到 `<GITNEXUS_OFFLINE_HOME>\gitnexus-mcp.cmd`；
+1. 复制 `config（开源仓库）\gitnexus-mcp.example.cmd` 到 `<GITNEXUS_OFFLINE_HOME>\gitnexus-mcp.cmd`；
 2. 替换文件里的 `<DAEMON_HOME>`、`<OFFLINE_HOME>`、`<EMBEDDING_BASE_URL>`；
 3. 在支持 MCP 的客户端配置：
 
@@ -203,7 +203,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
 
 ## 6. 接入 Skill（SOP）
 
-1. 把 `01-skill/SKILL.md` 放入客户端的 skills 目录（例如 `<客户端配置目录>/skills/gitnexus-deep-analysis/SKILL.md`）；
+1. 把 `skills/code-evidence/SKILL.md` 放入客户端的 skills 目录（例如 `<客户端配置目录>/skills/code-evidence/SKILL.md`）；
 2. 按你的实际环境替换占位符（`<BRANCH_A>`、`<WORKTREE_A>`、`<ALIAS_A>` 等）；
 3. 确认 Skill 的触发范围与你的项目一致；
 4. 用一条真实问题验证：问「某个业务概念在哪实现」，回答应带「分支 + 相对路径:行号」。

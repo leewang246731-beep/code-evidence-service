@@ -1110,7 +1110,7 @@ ingest(repo)
 
 | 方式 | 适用 | 优点 | 限制 |
 |---|---|---|---|
-| **MCP（stdio）** | 支持 MCP 的 AI 客户端 | 工具式调用，模型自动选工具；无需记 HTTP 路径 | 只能走 GitNexus 图谱能力，拿不到 `/evidence` 的双路融合与 RAG |
+| **MCP（stdio）** | 支持 MCP 的 AI 客户端 | 工具式调用，模型自动选工具；无需记 HTTP 路径 | GitNexus 自带 MCP 只有图谱能力；**本仓库另附 `mcp/evidence-mcp.mjs` 把 `/evidence` 双路融合与 RAG 也封成 MCP 工具**（推荐）
 | **HTTP API** | 任意脚本/Agent | 全量能力（双路证据、RAG、合并风险、审查复核） | 需要调用方自己编排请求与结果解读 |
 
 推荐组合：**MCP 做代码结构快查，HTTP `/evidence` 做深度取证**。
@@ -1472,9 +1472,9 @@ npm `rea-agents` 7.0.0）+ **Ghidra 12.2** provider 补上这一段，并自带 
 
 | 冻结形态 | 实测证据 |
 |---|---|
-| embedding 阶段启动冻结 | translation-merge 全量构建 7/7 冻结；冻结时进程 CPU 零活动、**零网络连接**（未发出第一个请求） |
+| embedding 阶段启动冻结 | branch-A 全量构建 7/7 冻结；冻结时进程 CPU 零活动、**零网络连接**（未发出第一个请求） |
 | FTS 构建死锁 | 个别仓库全量构建时触发（换 `--skip-fts` 可绕） |
-| 解析缓存回放冻结 | ops-console 增量 27 文件冻结 40+ 分钟；`--no-parse-cache` 一次通过 |
+| 解析缓存回放冻结 | project-X 增量 27 文件冻结 40+ 分钟；`--no-parse-cache` 一次通过 |
 
 ### 20.2 双信号卡死检测（`analyzeStallSeconds`，默认 300s，0 = 关闭）
 
@@ -1499,50 +1499,9 @@ analyze 队列支持并行（`analyzeConcurrency` 1..6），但**本机实测多
 
 ---
 
-## 21. 多智能体编排与实时观测集成
+## 21. 多智能体编排与实时观测集成（可选生态）
 
-为了获得「主/子智能体层级协作 + 实时工作进度」的完整体验，本机集成了四件套
-（全部可离线运行，均落 D 盘）：
-
-| 件 | 角色 | 接入方式 | 状态 |
-|---|---|---|---|
-| **OMZ v1.8.1**（Oh My ZCode） | 多智能体编排插件：9 个 omz-* 子代理、`/ulw` `/team` `/hyperplan` 命令、4 个技能（ulw-plan/execute/research/review-work） | ZCode 原生插件（`.zcode-plugin/plugin.json`），装在插件缓存 `omz-local/omz/1.8.1` | ✅ 已启用（重启 ZCode 生效） |
-| **AgentDeck v0.11.2** | 贴边浮窗统一控制台：主/子 Agent 状态、任务、审批、额度面板；**原生读取 ZCode 会话存储**（含历史） | 独立桌面程序 `D:/tools/AgentDeck/agentdeck.exe`（MSI 解包到 D 盘） | ✅ 运行中 |
-| **CCAM v2.5.1** | Web 仪表盘：父子智能体树、工具流图、token 用量与成本、Kanban、WebSocket 实时 | 桌面版（Electron）端口 4820 + hooks 采集接线 | ✅ 运行中并已捕获实时事件 |
-| **agents-observe v0.9.12** | 实时事件流面板 + 时间旅行调试（standalone 模式，端口 4981） | 独立 Node 服务 + hooks | ✅ 运行中 |
-
-### 21.1 ZCode hooks 双层接线
-
-`config.json` 的 `hooks.events` 同时挂了两层（互不冲突，hooks 数组顺序追加）：
-
-| 层 | 钩子 | 作用 |
-|---|---|---|
-| 路由提醒层 | `UserPromptSubmit` + `SessionStart` → `route-reminder.mjs` | 每条消息/每次会话启动自动注入**工具强制路由提醒**（约 1.1KB），换模型/换窗口后 AI 每轮都能看到 |
-| CCAM 采集层 | 5 类事件 → `ccam-hook.cmd` → `hook-handler.js` | 把会话生命周期与工具事件实时 POST 给 CCAM（fire-and-forget，失败静默） |
-
-> 路由提醒层是「个性化不忘用」的关键：无论模型强弱、窗口新旧，每轮对话都会被提醒上表工具。
-
-### 21.2 CCAM hooks 覆盖
-
-| ZCode 事件 | CCAM 采集类型 |
-|---|---|
-| SessionStart | session_start |
-| UserPromptSubmit | user_prompt_submit |
-| PreToolUse | pre_tool_use |
-| PostToolUse | post_tool_use |
-| Stop | stop |
-
-SubagentStop / Notification / SessionEnd 三类 ZCode 不支持（部分覆盖；会话生命周期+工具流完整）。
-
-### 21.3 各面板入口
-
-| 面板 | 地址 / 启动 |
-|---|---|
-| agents-observe | http://localhost:4981 |
-| CCAM 桌面版 | `D:/tools/CCAM/ClaudeCodeMonitor-2.5.1-x64-portable.exe`（或访问 http://localhost:4820） |
-| AgentDeck | `D:/tools/AgentDeck/agentdeck.exe` |
-
----
+本服务不内置 UI；维护者与社区常把它与独立的多智能体观测面板组合使用（编排插件、桌面控制台、实时事件流面板等，均为独立项目，不在本仓库内）。集成方式：ZCode/Claude 客户端 hooks 把会话事件推给面板；本服务自身只提供 HTTP 9999 + MCP，无需面板即可工作。
 
 ## 22. 附录
 
@@ -1623,93 +1582,21 @@ POST /rag/ingest         {repo} | {all:true} | +force
 
 ---
 
-## 23. 部署网络环境对照（发给谁 vs 自己下）
+## 23. 分发说明（开源版）
 
-> 本系统按两种网络环境设计。接收方如果有**正常互联网**，绝大多数依赖可以自行下载；
-> 只有少数包需要从维护者处获取。
+本仓库即公开分发物，不再使用私有 zip 交付。依赖获取方式：
 
-### 23.1 「需要发给别人」vs「别人自己下载」对照表
+- GitNexus CLI 1.6.12：公网 npm（安装器自动安装）。**注意其许可为 PolyForm Noncommercial**——非商业复刻自由；整栈商用需向作者授权或替换引擎，见 THIRD-PARTY-NOTICES.md。
+- rea（npm rea-agents，可选）、Ghidra 12.2（GitHub Releases，Apache-2.0）、JDK 25（Adoptium）：使用者自行安装。
+- 向量模型：云端 API 或本地 Ollama 均可，见 docs/EMBEDDING.zh-CN.md。
+- 四家 AI 客户端的接入：docs/CLIENTS.zh-CN.md。
 
-| 组件 | 获取方式 | 是否需要发 | 原因 |
-|---|---|---|---|
-| **核心源码**（`daemon.js` / `lib/` / `rag/`） | `完整版.zip` 里的 `02-服务代码/` | ✅ **必发** | 这是你自己写的服务代码，公网没有 |
-| **配置模板**（`03-配置模板/`） | `完整版.zip` 里 | ✅ **必发** | 结构和字段说明是你定制的 |
-| **本文档 + DEPLOY.md** | `完整版.zip` 里的 `04-文档/` | ✅ **必发** | 部署步骤和排障指南 |
-| **rea npm 包**（`rea-agents-7.0.0.tgz`） | npm 公网可得则不发；不可得时发 tgz（自带完整 node_modules，解压即用、离线可用） | ⚠️ 视情况 | 名称以实际发布为准 |
-| **Ghidra 12.2** | GitHub Releases | ⬜ 可不发 | 接收方可从 GitHub 下载 |
-| **AgentDeck** | GitHub Releases | ⬜ 可不发 | 同上 |
-| **CCAM 桌面版** | GitHub Releases | ⬜ 可不发 | 同上 |
-| **OMZ 插件** | GitHub（`djt889/OhMyZcode`） | ⬜ 可不发 | 接收方可从 GitHub / 本地市场安装 |
-| **agents-observe** | GitHub（`simple10/agents-observe`） | ⬜ 可不发 | 同上；需 npm install 构建 |
-| **JDK 25** | Adoptium / Temurin | ⬜ 可不发 | 接收方可从 adoptium.net 下载 |
-| Node.js 24+ | nodejs.org | ⬜ 可不发 | 守护进程与 rea 都需要 24+（rea 官方要求 ≥24.22.1） |
-| Python 3.13 | python.org | ⬜ 可不发 | 同上 |
-| MySQL 8.x | mysql.com | ⬜ 可不发 | 同上 |
-| GitNexus CLI 1.6.12 | 来源取决于获取渠道（见 23.2） | ⚠️ 视情况 | 如果公网 npm 有则不发；如果是内部构建版则必须发 |
-| **密钥文件** | 永远不发 | ❌ | 接收方自己生成 |
-| 索引数据 / 日志 | 永远不发 | ❌ | 运行时生成 |
-
-### 23.2 GitNexus CLI 的获取
-
-GitNexus CLI 是本系统的核心依赖。获取方式取决于它的分发渠道：
-
-| 情况 | 做法 |
-|---|---|
-| 公网 npm 有（如 `npm install -g gitnexus`） | 接收方自行安装，不需要你发 |
-| 仅内部 / 定制版本 | 需要把定制版 GitNexus 的离线包（Node 运行时 + CLI + 模型缓存，整体目录）一起发给接收方；公网 npm 版无需此步（本仓库安装器自动安装） |
-
-> 判断方法：在有网的机器上 `npm view gitnexus` —— 有返回就说明公网可得。
-
-### 23.3 接收方部署的精简清单（正常网络环境）
-
-```text
-接收方需要你发：
-  1. 完整版.zip（核心源码 + 配置模板 + 文档）
-  2. GitNexus 离线包（如果公网 npm 没有）
-  3. 你的 embedding API key 和 URL（或告诉接收方用哪个服务商）
-
-接收方自己下载（有网就行）：
-  Node.js 24+  ←  nodejs.org
-  Python 3.13  ←  python.org
-  Git          ←  git-scm.com
-  MySQL 8.x    ←  mysql.com
-  Ghidra 12.2  ←  github.com/NationalSecurityAgency/ghidra/releases
-  AgentDeck    ←  github.com（AgentDeck releases）
-  CCAM         ←  github.com（Claude-Code-Agent-Monitor releases）
-  OMZ 插件     ←  github.com（djt889/OhMyZcode）
-  agents-observe ← github.com（simple10/agents-observe）
-  rea          ←  npm install rea-agents（自带全部依赖）
-
-pip 安装（Python 依赖）：
-  pip install jieba rank-bm25 chromadb pymysql pypdf python-docx numpy
-```
-
-### 23.4 密钥与模型
-
-- Embedding API key：接收方用哪家向量服务就配哪家（不限于 GLM）；
-- MySQL 密码：接收方自己设；
-- 本系统设计上**不绑定任何特定模型或服务商**——只要满足 OpenAI 兼容 `/embeddings` 协议 + 返回向量维度一致即可。
-
-### 23.5 最简验证（接收方部署完成后）
+验收（部署完成后）：
 
 ```bash
-# 1) 状态
 curl http://127.0.0.1:9999/status
-
-# 2) 证据查询
-curl -G --data-urlencode "branch=<分支名>" \
-     --data-urlencode "q=<业务关键词>" \
-     http://127.0.0.1:9999/evidence
-
-# 3) 中文检索
-curl -G --data-urlencode "repo=<别名>" \
-     --data-urlencode "q=<中文关键词>" \
-     http://127.0.0.1:9999/rag/search
-
-# 4) 产物分析（可选）
-curl -G --data-urlencode "branch=<分支名>" \
-     --data-urlencode "path=<产物路径>" \
-     http://127.0.0.1:9999/artifact
+curl -G --data-urlencode "branch=<分支名>" --data-urlencode "q=<业务关键词>" http://127.0.0.1:9999/evidence
+curl -G --data-urlencode "repo=<别名>" --data-urlencode "q=<中文关键词>" http://127.0.0.1:9999/rag/search
 ```
 
-全部返回 200 且内容符合预期 = 部署成功。
+全部 200 且内容符合预期 = 部署成功。
