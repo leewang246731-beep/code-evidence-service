@@ -177,6 +177,12 @@ def make_handler(cfg, db, storage_root):
         def do_POST(self):
             if not self._guard():
                 return
+            # 与主服务同级防护：拒绝浏览器页面发起的状态变更（防网页盲打）
+            origin = self.headers.get("Origin") or ""
+            sec_site = self.headers.get("Sec-Fetch-Site") or ""
+            if origin or sec_site:
+                self._send(403, json.dumps({"error": "写接口拒绝浏览器页面发起的请求"}))
+                return
             path = urlparse(self.path).path
             try:
                 if path == "/api/reconcile":
