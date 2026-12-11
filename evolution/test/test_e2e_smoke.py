@@ -87,7 +87,7 @@ class SmokeBase(unittest.TestCase):
         self.assertGreaterEqual(len(out["collected"]), 3)
         return out
 
-    def drive(self, run_id, judge_base=0.6, judge_cand=0.85, max_steps=40):
+    def drive(self, run_id, judge_base=0.6, judge_cand=0.85, max_steps=90):
         """假客户端：循环 step + 自动应答任务包，直到 run 结束或步数上限。"""
         steps = 0
         while steps < max_steps:
@@ -114,6 +114,14 @@ class SmokeBase(unittest.TestCase):
             return {"clusters": [{"cluster_id": "cl-refund", "category": "retrieval:oov_missing",
                                   "summary": "退款对账词典缺词，中文检索空结果",
                                   "sample_ids": [s["sample_id"] for s in p["samples"]]}]}
+        if t == "evidence":
+            return {"findings": [{"source": "dogfood", "detail": "退款对账词在语料中出现，基线检索为空",
+                                  "support": "manifest trace"}],
+                    "evidence_summary": "OOV 缺词证据成立"}
+        if t == "self_review":
+            reject = judge_cand < judge_base
+            return {"verdict": "reject" if reject else "pass", "findings": [],
+                    "summary": "三轴复核：" + ("拒绝" if reject else "通过")}
         if t == "patch":
             return {"files": {"rag_policy.json": {"weights": {"bm25": 0.55}},
                               "domain_words.txt": "退款对账\n退款账本"},

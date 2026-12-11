@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """转正执行器：候选 → 新基线。唯一的"写主服务"路径。
-全程：备份 → 原子替换策略文件 → 重启 9998 → 健康验收 → 失败自动回滚。
+流程：备份当前策略 → 原子替换候选 → 重启 9998 → 健康验收 → 失败自动回滚。
+SOP 传播为**追加语义**（绝不覆盖客户端现有 SKILL.md 正文）。
 9999 守护进程全程不重启（策略层不影响它）。"""
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -11,6 +13,10 @@ import urllib.request
 from . import layout
 
 POLICY_FILES = ["rag_policy.json", "domain_words.txt"]
+
+
+def rag_dir(daemon_home):
+    return os.path.join(daemon_home, "rag")
 
 
 def copy_retry(src, dst, attempts=4, delay=0.25):
@@ -26,10 +32,6 @@ def copy_retry(src, dst, attempts=4, delay=0.25):
     raise last
 
 
-def rag_dir(daemon_home):
-    return os.path.join(daemon_home, "rag")
-
-
 def _health_ok(url, timeout=5):
     try:
         with urllib.request.urlopen(url, timeout=timeout) as r:
@@ -38,17 +40,20 @@ def _health_ok(url, timeout=5):
         return False
 
 
-def _pid_on_port(port):
+def _port_of(url, default):
+    m = re.search(r":(\d{1,5})/?$", url or "")
+    return m.group(1) if m else str(default)
+
+
+def _pids_on_port(port):
     r = subprocess.run(["netstat", "-ano"], capture_output=True, text=True)
     out = r.stdout or ""
-    for line in out.splitlines():
-        if "LISTENING" in line and (":%s " % port) in line:
-            return line.split()[-1]
-    return None
+    return [line.split()[-1] for line in out.splitlines()
+            if "LISTENING" in line and (":" + port + " ") in line]
 
 
 def backup_policy_files(daemon_home, dest_dir):
-    """备份当前（基线）策略文件。返回备份清单；空 = 无法确认基线，拒绝转正。"""
+    """备份当前（基线）策略文件。返回备份清单；空 = 无法确认基线，调用方应拒绝转正。"""
     os.makedirs(dest_dir, exist_ok=True)
     backed = []
     for name in POLICY_FILES:
@@ -82,11 +87,12 @@ def restore_policy(daemon_home, src_dir):
 
 
 def restart_rag(cfg, timeout=90):
-    """按 PID 停 9998 → 拉起 → 轮询 /rag/health。返回 (ok, detail)。"""
-    rag_port = str((cfg.get("rag_base_url") or "http://127.0.0.1:9998").rstrip("/").split(":")[-1] or "9998")
-    pid = _pid_on_port(rag_port)
-    if pid:
+    """按 PID 停 9998（杀掉全部监听进程）→ 拉起 → 轮询 /rag/health。返回 (ok, detail)。"""
+    rag_port = _port_of(cfg.get("rag_base_url"), 9998)
+    pids = _pids_on_port(rag_port)
+    for pid in pids:
         subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True)
+    if pids:
         time.sleep(1)
     python_exe = cfg.get("pyenv_python")
     daemon_home = cfg.get("daemon_home")
@@ -110,40 +116,56 @@ def restart_rag(cfg, timeout=90):
     return False, "重启后 %ds 内 /rag/health 未恢复" % timeout
 
 
-def propagate_sop(sop_src, skill_targets):
-    """SOP 传播：把新 SKILL.md 覆盖到各客户端技能目录（文件替换，无服务重启）。"""
+def propagate_sop(sop_addendum_path, skill_targets, run_id):
+    """SOP 传播 = **追加语义**：把增补内容追加到各端现有 SKILL.md（带 run 版本标记），
+    绝不覆盖客户端技能原文——原文丢失等于破坏既有能力。含该标记则幂等跳过。"""
+    if not os.path.isfile(sop_addendum_path):
+        return [], []
+    with open(sop_addendum_path, encoding="utf-8") as f:
+        addendum = f.read()
+    marker = "自进化增补（%s）" % run_id
     done, failed = [], []
     for t in skill_targets:
         t = os.path.expanduser(t)
         try:
-            os.makedirs(t, exist_ok=True)  # 完整目标目录（首次接入时 code-evidence 子目录尚不存在）
-            copy_retry(os.path.join(sop_src, "SKILL.md"), os.path.join(t, "SKILL.md"))
+            os.makedirs(t, exist_ok=True)
+            sk = os.path.join(t, "SKILL.md")
+            text = ""
+            if os.path.isfile(sk):
+                with open(sk, encoding="utf-8") as f:
+                    text = f.read()
+            if marker in text:
+                done.append(t + "（已含该增补，幂等跳过）")
+                continue
+            with open(sk, "a", encoding="utf-8") as f:
+                f.write("\n\n## " + marker + "\n\n" + addendum + "\n")
             done.append(t)
         except Exception as e:  # noqa: BLE001
             failed.append("%s（%s）" % (t, e))
     return done, failed
 
 
-def adopt(cfg, candidate_policy_dir, run_id, db, storage_root, sop_src=None, backup_dir=None):
-    """候选转正：应用候选 + 重启验收 + 基线指针前移。
-    backup_dir 必须由调用方提前准备好（每轮 apply_candidate 前已备份当前态）——
-    本函数不再自行备份，避免把候选态误存成基线。"""
+def adopt(cfg, candidate_policy_dir, run_id, db, storage_root, sop_addendum_path=None, backup_dir=None):
+    """候选转正：应用候选 + 重启验收 + SOP 追加传播 + 基线指针前移。
+    backup_dir 由调用方（调度器在 apply_candidate 前已备份基线）提供；缺基线备份 = 拒绝转正。
+    转正后自动重启验收（新策略随 9998 重启加载；reset_policy_defaults 由测试/回滚使用）。"""
     daemon_home = cfg.get("daemon_home")
     backup_dir = backup_dir or os.path.join(storage_root, "runs", run_id, "policy-baseline")
-    missing = [n for n in POLICY_FILES if not os.path.isfile(os.path.join(backup_dir, n))]
+    backed = backup_policy_files(daemon_home, backup_dir)
+    missing = [n for n in POLICY_FILES if n not in backed]
     if missing:
-        return {"ok": False,
-                "reason": "基线备份不完整（缺: %s）——拒绝在未知基线上转正" % ", ".join(missing)}
+        return {"ok": False, "reason": "基线备份不完整（缺: %s）——拒绝在未知基线上转正" % ", ".join(missing)}
     applied = apply_candidate(daemon_home, candidate_policy_dir)
     ok, detail = restart_rag(cfg)
     if not ok:
         restored = restore_policy(daemon_home, backup_dir)
-        restart_rag(cfg)
-        return {"ok": False, "reason": "重启验收失败，已自动回滚到原基线: " + detail,
-                "applied": applied, "restored": restored}
+        ok2, detail2 = restart_rag(cfg)
+        if not ok2:
+            return {"ok": False, "reason": "回滚后服务仍未恢复（严重）: " + detail2, "restored": restored}
+        return {"ok": False, "reason": "重启验收失败（已自动回滚基线策略）: " + detail, "restored": restored}
     sop_done, sop_failed = [], []
-    if sop_src and os.path.isdir(sop_src):
-        sop_done, sop_failed = propagate_sop(sop_src, cfg.get("skill_targets", []))
+    if sop_addendum_path:
+        sop_done, sop_failed = propagate_sop(sop_addendum_path, cfg.get("skill_targets", []), run_id)
     prev = db.latest_baseline()
     new_version = int((prev or {}).get("version") or 0) + 1
     pointer = layout.sha256_dir(candidate_policy_dir)
