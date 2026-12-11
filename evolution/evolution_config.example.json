@@ -1,0 +1,41 @@
+{
+  "_comment": "复制为 evolution_config.json 并填写。enabled=false 时整个自进化模块拒绝执行（主服务零感知）。",
+  "enabled": false,
+  "base_url": "http://127.0.0.1:9999",
+  "rag_base_url": "http://127.0.0.1:9998",
+  "rag_health_url": "http://127.0.0.1:9998/rag/health",
+  "storage_root": "D:/evidence/evolution",
+  "daemon_home": "D:/evidence/daemon",
+  "rag_start_cmd": "rag\rag-server.cmd",
+  "pyenv_python": "D:/evidence/pyenv/Scripts/python.exe",
+  "mysql": {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "${EVO_MYSQL_USER}",
+    "password": "${EVO_MYSQL_PASSWORD}",
+    "database": "gitnexus_rag"
+  },
+  "policy_files": ["rag_policy.json"],
+  "skill_targets": [
+    "~/.claude/skills/code-evidence",
+    "~/.zcode/skills/code-evidence",
+    "~/.codex/skills/code-evidence"
+  ],
+  "thresholds": {
+    "min_samples": 20,
+    "eval_window": 20,
+    "top_clusters_per_round": 5,
+    "max_rounds": 5,
+    "no_improvement_streak_limit": 3,
+    "min_evaluated_ratio": 0.8,
+    "max_regression_rate": 0.0,
+    "min_improved_count": 1
+  },
+  "segmenter": {
+    "idle_gap_minutes": 30,
+    "entity_jaccard_switch": 0.12,
+    "big_task_min_interactions": 3
+  },
+  "restart_mode": "process",
+  "reconcile_interval_hours": 6
+}
