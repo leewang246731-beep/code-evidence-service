@@ -37,5 +37,14 @@
     "big_task_min_interactions": 3
   },
   "restart_mode": "process",
-  "reconcile_interval_hours": 6
+  "reconcile_interval_hours": 6,
+  "judge": {
+    "mode": "client",
+    "_comment": "client=判官任务包交给客户端 AI（工具默认模型）；api=服务端直连 OpenAI 兼容 /chat/completions（本地 Ollama 亦可），客户端不在场也能测评",
+    "api_url": "http://127.0.0.1:11434/v1",
+    "api_model": "qwen2.5:7b",
+    "api_key": "",
+    "timeout_seconds": 60
+  },
+  "console_port": 15177
 }

@@ -23,6 +23,7 @@ from . import layout
 from . import gate as gate_mod
 from . import reconciler as rec_mod
 from . import adopter as adopter_mod
+from .judge import _citation_ok
 
 PHASES = ["material_check", "rootcause", "patch", "replay_baseline", "apply_candidate",
           "replay_candidate", "restore_baseline", "judge", "gate"]
@@ -202,6 +203,7 @@ def new_run(db, cfg, storage_root):
                     "adopted": 0,
                     "questions": [{"sample_id": q["sample_id"], "question": q.get("question", "")}
                                   for q in questions],
+                    "questions_map": {q["sample_id"]: q.get("question", "") for q in questions},
                     "rc_attempts": {}, "cluster_sig_rc": {}, "packets_total": 0, "replies": {},
                     "replay_baseline_tasks": [], "replay_candidate_tasks": [], "judge_tasks": []})
     db.update_run(run_id, status="running")
@@ -368,6 +370,25 @@ def step(db, cfg, storage_root, run_id):
         return {"action": "advance", "phase": "judge"}
 
     if phase == "judge":
+        # 判官双模式：client = 任务包交给客户端 AI（工具默认模型）；api = 服务端直连
+        # 用户配置的 OpenAI 兼容接口。两种模式产出同构结果，共用同一条 _finish_judge。
+        if (cfg.get("judge") or {}).get("mode") == "api":
+            from .judge import JudgeAPI, _citation_ok
+            japi = JudgeAPI(cfg.get("judge") or {})
+            results = []
+            for q in st.get("questions") or []:
+                sid = q["sample_id"]
+                jp = _judge_payload(rd, st, sid)
+                scored = japi.judge_question([d for d, m in jp["dims"].items() if not m["hard"]],
+                                             jp["baseline_reply"], jp["candidate_reply"],
+                                             jp["question"])
+                results.append({"result": {"sample_id": sid,
+                                           "baseline_dims": scored["baseline_dims"],
+                                           "candidate_dims": scored["candidate_dims"],
+                                           "hard_metrics": jp["hard_metrics"]}})
+            st["judge_source"] = "api"
+            save_state(rd, st)
+            return _finish_judge(db, cfg, rd, st, results, run_id, th, source="api")
         st["judge_tasks"] = [t["task_id"] for t in _emit_judges(rd, st)]
         st["phase"] = "judge_wait"
         save_state(rd, st)
@@ -377,25 +398,7 @@ def step(db, cfg, storage_root, run_id):
         results, _ = results_of_type(rd, "judge")
         if results is None:
             return {"action": "waiting", "detail": "等待判官打分（%d 题）" % len(st.get("judge_tasks", []))}
-        cases = []
-        for r in results:
-            sid = (r["result"] or {}).get("sample_id") or r["task"]["payload"].get("sample_id")
-            base = _side_score(r["result"].get("baseline_dims"))
-            cand = _side_score(r["result"].get("candidate_dims"))
-            hm = (r["result"] or {}).get("hard_metrics") or {}
-            verdict = _verdict(base, cand, hm)
-            db.upsert_case(run_id, st["round_no"] + 1, sid, verdict, base, cand,
-                           r["result"].get("candidate_dims"),
-                           "replies/%s/baseline.json" % sid, "replies/%s/candidate.json" % sid)
-            cases.append({"sample_id": sid, "verdict": verdict, "baseline_score": base,
-                          "candidate_score": cand})
-        g = gate_mod.evaluate(cases, th)
-        st["last_gate"] = g
-        db.update_run(run_id, rounds_used=st["round_no"] + 1)
-        st["phase"] = "gate"
-        st["last_cases"] = cases
-        save_state(rd, st)
-        return {"action": "gate", "gate": g}
+        return _finish_judge(db, cfg, rd, st, results, run_id, th, source="client")
 
     if phase == "gate":
         g = st.get("last_gate") or {"passed": False, "reason": "无门禁结果"}
@@ -479,24 +482,12 @@ def _emit_judges(run_dir, st):
         sid = q["sample_id"] if isinstance(q, dict) else q
         base = _load_reply(run_dir, sid, "baseline")
         cand = _load_reply(run_dir, sid, "candidate")
-        hard = {}
-        for side in ("baseline", "candidate"):
-            d = _load_reply(run_dir, sid, side) or {}
-            hard[side] = (d.get("hard") or {})
-            hard[side]["line_verified_ratio"] = (
-                (d.get("hard", {}).get("line_verified_ok", 0) /
-                 max(1, d.get("hard", {}).get("line_verified_total", 0)))
-                if d.get("hard", {}).get("line_verified_total") else None)
         pk = emit_task(run_dir, st["run_id"], "judge",
                        {"sample_id": sid,
                         "baseline_reply": (base or {}).get("reply"),
                         "candidate_reply": (cand or {}).get("reply"),
-                        "hard_metrics": hard,
-                        "dims": {"证据定位准确性": {"hard": True},
-                                  "中文语料命中质量": {"hard": False},
-                                  "调用链完整性": {"hard": False},
-                                  "引用规范": {"hard": True},
-                                  "追问消解度": {"hard": False}}},
+                        "dims": {d: {"hard": m["hard"]} for d, m in JUDGE_DIMS.items() if not m["hard"]},
+                        "hard_metrics": _judge_payload(run_dir, st, sid)},
                        INSTRUCTIONS["judge"])
         out.append(pk)
     return out
@@ -507,6 +498,65 @@ def _side_score(dims):
     vals = [d["score"] for d in dims.values()
             if isinstance(d, dict) and isinstance(d.get("score"), (int, float))]
     return round(sum(vals) / len(vals), 4) if vals else None
+
+
+JUDGE_SOFT_DIMS = ["中文语料命中质量", "调用链完整性", "追问消解度"]
+JUDGE_DIMS = {"证据定位准确性": {"hard": True}, "引用规范": {"hard": True},
+               "中文语料命中质量": {"hard": False}, "调用链完整性": {"hard": False},
+               "追问消解度": {"hard": False}}
+
+
+def _hard_metrics_for(reply_data):
+    """确定性硬指标：行号核对率（客户端上报）+ 引用规范（回复文本正则）。"""
+    d = reply_data or {}
+    hard = d.get("hard") or {}
+    total = hard.get("line_verified_total") or 0
+    okc = hard.get("line_verified_ok") or 0
+    lvr = (okc / total) if total else 0.0
+    return {"证据定位准确性": round(lvr, 4),
+            "引用规范": 1.0 if _citation_ok(d.get("reply")) else 0.0}
+
+
+def _judge_payload(rd, st, sid):
+    base = _load_reply(rd, sid, "baseline") or {}
+    cand = _load_reply(rd, sid, "candidate") or {}
+    return {"question": (st.get("questions_map") or {}).get(sid, ""),
+            "baseline_reply": base.get("reply"), "candidate_reply": cand.get("reply"),
+            "dims": {d: {"hard": m["hard"]} for d, m in JUDGE_DIMS.items()},
+            "baseline_dims": _hard_metrics_for(base), "candidate_dims": _hard_metrics_for(cand)}
+
+
+def _finish_judge(db, cfg, rd, st, results, run_id, th, source="client"):
+    """判官结果（client 任务包 或 api 直连）→ 合并确定性硬指标 → 逐题判定 → 保守门禁。
+    硬指标（证据定位准确性=行号核对率、引用规范=正则）不信任判官，由调度器直接计算。"""
+    cases = []
+    for r in results:
+        res = r["result"] or {}
+        sid = res.get("sample_id")
+        base_dims = dict(res.get("baseline_dims") or {})
+        cand_dims = dict(res.get("candidate_dims") or {})
+        base_hard = _hard_metrics_for(_load_reply(rd, sid, "baseline"))
+        cand_hard = _hard_metrics_for(_load_reply(rd, sid, "candidate"))
+        for k, v in base_hard.items():
+            base_dims[k] = {"score": v, "rationale": "hard metric（确定性）"}
+        for k, v in cand_hard.items():
+            cand_dims[k] = {"score": v, "rationale": "hard metric（确定性）"}
+        base = _side_score(base_dims)
+        cand = _side_score(cand_dims)
+        verdict = _verdict(base, cand, {"candidate_line_verified_ratio": cand_hard["证据定位准确性"]})
+        db.upsert_case(run_id, st["round_no"] + 1, sid, verdict, base, cand,
+                       cand_dims, "replies/%s/baseline.json" % sid, "replies/%s/candidate.json" % sid)
+        cases.append({"sample_id": sid, "verdict": verdict, "baseline_score": base,
+                      "candidate_score": cand})
+    g = gate_mod.evaluate(cases, th)
+    st["last_gate"] = g
+    st["last_cases"] = cases
+    st["judge_source"] = source
+    db.update_run(run_id, rounds_used=st["round_no"] + 1)
+    st["phase"] = "gate"
+    save_state(rd, st)
+    return {"action": "gate", "gate": g}
+
 
 
 def _verdict(base, cand, hard_metrics):

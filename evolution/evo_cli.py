@@ -132,6 +132,23 @@ def cmd_report(args):
                      ensure_ascii=False, indent=2))
 
 
+def cmd_patrol(args):
+    cfg = _cfg()
+    from lib.db import EvoDB
+    from lib.patrol import patrol_loop, patrol_once
+    db = EvoDB.connect_or_die(cfg["mysql"])
+    if args.once:
+        print(json.dumps(patrol_once(cfg["storage_root"], db, cfg), ensure_ascii=False, indent=2))
+        return
+    patrol_loop(cfg["storage_root"], db, cfg)
+
+
+def cmd_console(args):
+    cfg = _cfg()
+    from console import serve
+    serve(cfg, args.port)
+
+
 def cmd_rollback(args):
     cfg = _cfg()
     from lib.adopter import rollback_to
@@ -155,6 +172,10 @@ def main():
     s = sub.add_parser("report"); s.add_argument("--run-id", required=True); s.set_defaults(fn=cmd_report)
     s = sub.add_parser("rollback"); s.add_argument("--baseline-dir", required=True)
     s.set_defaults(fn=cmd_rollback)
+    s = sub.add_parser("patrol"); s.add_argument("--loop", action="store_true")
+    s.add_argument("--once", action="store_true"); s.set_defaults(fn=cmd_patrol)
+    s = sub.add_parser("console"); s.add_argument("--port", default="15177")
+    s.set_defaults(fn=cmd_console)
     args = ap.parse_args()
     args.fn(args)
 
