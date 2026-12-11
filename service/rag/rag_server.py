@@ -1489,6 +1489,73 @@ REL = {
 }
 VEC_WEAK_MIN = 0.60       # 低于它的纯向量候选直接不进候选集
 
+# 打分权重（自进化系统的候选以 rag_policy.json 覆盖这些值；没有该文件 = 逐字节默认行为）
+WEIGHTS = {"bm25": 0.5, "vector": 0.4, "exact": 0.3, "extra_term": 0.06, "strong_term": 0.12}
+
+
+def _load_policy_overrides():
+    """读 rag_policy.json（与 rag_config.json 同目录）覆盖上面的策略常量。
+    自进化系统的「候选服务状态」就是对这个文件的替换——改文件不改代码，重启 9998 生效。
+    文件不存在 = 默认行为；键不认识 / 类型不对 → 记 WARNING 并忽略该键，绝不因此起不来服务。
+    注意：本函数在模块加载早期执行（logger 尚未就绪），一切告警走 sys.stderr。"""
+    p = os.path.join(HERE, "rag_policy.json")
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, encoding="utf-8-sig") as f:
+            pol = json.load(f)
+        if not isinstance(pol, dict):
+            raise ValueError("顶层必须是对象")
+        notes = []
+        if isinstance(pol.get("rel"), dict):
+            for k, v in pol["rel"].items():
+                if k in REL and isinstance(v, (int, float)) and not isinstance(v, bool):
+                    REL[k] = v
+                else:
+                    notes.append(f"rel.{k}")
+        if isinstance(pol.get("vec_weak_min"), (int, float)) and not isinstance(pol["vec_weak_min"], bool):
+            globals()["VEC_WEAK_MIN"] = pol["vec_weak_min"]
+        if isinstance(pol.get("weights"), dict):
+            for k, v in pol["weights"].items():
+                if k in WEIGHTS and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+                    WEIGHTS[k] = v
+                else:
+                    notes.append(f"weights.{k}")
+        if isinstance(pol.get("generic_terms_add"), list):
+            GENERIC_TERMS.update(str(x) for x in pol["generic_terms_add"])
+        if isinstance(pol.get("generic_terms_remove"), list):
+            GENERIC_TERMS.difference_update(str(x) for x in pol["generic_terms_remove"])
+        if notes:
+            print(f"[WARN] rag_policy.json 以下键被忽略: {', '.join(notes)}", file=sys.stderr)
+        return pol
+    except Exception as e:  # noqa: BLE001 —— 策略文件坏了绝不能挡住服务启动
+        print(f"[WARN] rag_policy.json 解析失败，使用内置默认策略: {e}", file=sys.stderr)
+        return None
+
+
+# 出厂默认快照（策略加载前抓取）——测试环境隔离与运行时回滚共用
+_POLICY_DEFAULTS = {
+    "rel": dict(REL),
+    "vec_weak_min": VEC_WEAK_MIN,
+    "weights": dict(WEIGHTS),
+    "generic_terms": set(GENERIC_TERMS),
+}
+
+
+def reset_policy_defaults():
+    """把策略常量恢复为出厂默认（丢弃 rag_policy.json 的覆盖）。
+    测试用它隔离部署态策略；自进化回滚用它退回上一基线。幂等。"""
+    REL.clear()
+    REL.update(_POLICY_DEFAULTS["rel"])
+    globals()["VEC_WEAK_MIN"] = _POLICY_DEFAULTS["vec_weak_min"]
+    WEIGHTS.clear()
+    WEIGHTS.update(_POLICY_DEFAULTS["weights"])
+    GENERIC_TERMS.clear()
+    GENERIC_TERMS.update(_POLICY_DEFAULTS["generic_terms"])
+
+
+POLICY_LOADED = _load_policy_overrides()
+
 
 def judge_candidate(cand, rel=None):
     """判断一个候选块是否「算数」，返回 (算数, 原因)。纯函数，标定脚本和线上检索共用同一套规则。
@@ -1683,8 +1750,9 @@ def _hybrid_search(st, query, top_k, raw=False, rel=None):
         n = sum(1 for t in matched if len(t) >= 2)
         # 最后一项之外再加：命中「单独命中就算数」的具体词，每个 +0.12 ——
         # 「候选补丁是怎么去重的」里，只撞上「候选 / 补丁」两个常见词的块不该排在真正讲到「去重」的块前面
-        s = (0.5 * l + 0.4 * (v or 0.0) + (0.3 if exact else 0.0) + 0.06 * max(0, n - 2)
-             + 0.12 * sum(1 for t in matched if t in strong))
+        s = (WEIGHTS["bm25"] * l + WEIGHTS["vector"] * (v or 0.0) + (WEIGHTS["exact"] if exact else 0.0)
+             + WEIGHTS["extra_term"] * max(0, n - 2)
+             + WEIGHTS["strong_term"] * sum(1 for t in matched if t in strong))
         scored.append((s, d, l, v, exact, matched, strong_hit, has_lex, why, chars))
     scored.sort(key=lambda x: -x[0])
     if raw:

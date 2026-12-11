@@ -303,6 +303,8 @@ class RelevanceRules(unittest.TestCase):
 
 
 class JudgeCandidate(unittest.TestCase):
+    def setUp(self):
+        R.reset_policy_defaults()  # 部署态 rag_policy.json 不影响断言默认阈值的测试
     """相关度判定（纯函数，线上检索与标定脚本共用）。"""
 
     def test_lexical_rules(self):
@@ -822,6 +824,8 @@ class SearchEndpoint(unittest.TestCase):
 
 
 class OovSalvage(unittest.TestCase):
+    def setUp(self):
+        R.reset_policy_defaults()  # 同上：GENERIC_TERMS/阈值恢复出厂默认
     """jieba 不认识的业务词被拆成单字后不能再丢：从语料反查拼回整词；拼回的词单独命中就算数。"""
 
     TEXTS = [

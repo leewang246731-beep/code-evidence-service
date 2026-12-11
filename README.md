@@ -74,6 +74,7 @@ MCP client config (gives the model ALL evidence tools, not just the graph):
 - [Embedding configuration guide](./docs/EMBEDDING.zh-CN.md) — cloud API / local Ollama / zero-key mock
 - [Per-client integration (ZCode / Claude Code / DeepSeek Harness / Codex)](./docs/CLIENTS.zh-CN.md)
 - [Third-party notices & license boundaries](./THIRD-PARTY-NOTICES.md)
+- [Self-evolution system design (optional add-on, off by default)](./docs/EVOLUTION.zh-CN.md)
 
 ## Requirements
 

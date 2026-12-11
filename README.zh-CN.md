@@ -71,6 +71,7 @@ MCP 客户端配置（让模型拿到全部证据工具，而不只是图谱）�
 - [向量模型配置指南](./docs/EMBEDDING.zh-CN.md)——云端 API / 本地 Ollama / 零密钥 mock
 - [四端接入指南（ZCode / Claude Code / DeepSeek Harness / Codex）](./docs/CLIENTS.zh-CN.md)
 - [第三方组件声明与许可边界](./THIRD-PARTY-NOTICES.md)
+- [服务自进化系统设计（附属功能，默认关闭）](./docs/EVOLUTION.zh-CN.md)
 
 ## 环境要求
 

@@ -1,0 +1,17 @@
+{
+  "_comment": "可选。复制为 rag_policy.json（与 rag_config.json 同目录）并重启 9998 生效；不存在 = 内置默认。自进化系统的候选服务状态就是对这个文件的替换。",
+  "rel": {
+    "vec_strong": 0.73,
+    "lex_vec_min": 0.55
+  },
+  "vec_weak_min": 0.60,
+  "weights": {
+    "bm25": 0.5,
+    "vector": 0.4,
+    "exact": 0.3,
+    "extra_term": 0.06,
+    "strong_term": 0.12
+  },
+  "generic_terms_add": [],
+  "generic_terms_remove": []
+}
