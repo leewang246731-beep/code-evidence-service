@@ -30,6 +30,8 @@ from . import reconciler as rec_mod
 from . import adopter as adopter_mod
 from .judge import _citation_ok
 from . import patch_apply
+from . import leak_check as leak_mod
+from . import clustering as clustering_mod
 
 PHASES = ["material_check", "rootcause", "evidence", "patch", "replay_baseline",
           "apply_candidate", "replay_candidate", "restore_baseline", "judge", "gate",
@@ -226,6 +228,16 @@ def new_run(db, cfg, storage_root):
             q["dissatisfied"] = (m.get("dissatisfaction") or {}).get("level", 0) >= 1
         except Exception:  # noqa: BLE001
             q["question"], q["dissatisfied"] = "", False
+    # 防泄漏（机制移植：WP-09·T4）——按任务段切 train/test，考题只从 test 子集出；
+    # 根因挖掘只读 train 子集。泄漏（同段跨两侧）→ 拒绝发起（保守）。
+    split = leak_mod.split_samples(questions, seed=int(th.get("split_seed", 42)))
+    questions = split["test"]
+    for q in questions:
+        q["holdout_test"] = True
+    for q in split["train"]:
+        q["holdout_test"] = False
+    if not questions:
+        return {"ok": False, "reason": "test 子集为空（样本过少或任务段归一后全并入 train）"}
     run_id = layout.new_id("run", "evo", tuple(q["sample_id"] for q in questions))
     rd = layout.run_dir(storage_root, run_id)
     os.makedirs(rd, exist_ok=True)
@@ -292,19 +304,24 @@ def step(db, cfg, storage_root, run_id):
         results, _ = results_of_type(rd, "rootcause")
         if results is None:
             return {"action": "waiting", "detail": "等待根因任务回填"}
-        clusters = []
+        # 根因信号收集（根因 agent 的产出作为信号，交由聚类 v2 归簇）
+        signals = []
         for r in results:
-            clusters.extend(r["result"].get("clusters") or [])
+            signals.extend(r["result"].get("clusters") or [])
         attempts = st.setdefault("rc_attempts", {})
         sig_rc = st.setdefault("cluster_sig_rc", {})
+        clusters = clustering_mod.cluster_signals(signals, similarity_threshold=0.45)
         for cl in clusters:
-            sig = _sig(cl.get("category", ""), cl.get("summary", ""))
+            sig = _sig(cl["category"], cl["summary"])
             rc_id = sig_rc.get(sig) or layout.new_id("rc", run_id, sig)
             sig_rc[sig] = rc_id
             prior = attempts.get(rc_id, 0)
             status = "discarded" if prior >= RC_MAX_ATTEMPTS else "queued"
-            db.upsert_rootcause(rc_id, run_id, cl["cluster_id"], cl.get("category", "uncategorized"),
-                                cl.get("summary", ""), 100 + prior, status, cl.get("sample_ids"))
+            db.upsert_rootcause(rc_id, run_id, cl["cluster_id"], cl["category"],
+                                cl["summary"], 100 + prior, status, cl["sample_ids"])
+        st.setdefault("cluster_ledger", {})
+        st["cluster_ledger"].update({
+            sid: cl["cluster_id"] for cl in clusters for sid in cl["sample_ids"]})
         top = db.queued_rootcauses(run_id, int(th.get("top_clusters_per_round", 5)))
         if not top:
             db.update_run(run_id, status="completed", stop_reason="root_pool_exhausted")
@@ -763,7 +780,10 @@ def _finish_judge(db, cfg, rd, st, results, run_id, th, source="client"):
         st["phase"] = "gate"
         save_state(rd, st)
         return {"action": "gate", "gate": st["last_gate"]}
-    g = gate_mod.evaluate(cases, th)
+    # 门禁 v2（六值结论矩阵，移植自源平台 gate.py）：
+    # borderline 容忍带/满意题修复增量/holdout test_delta/INCONCLUSIVE
+    test_ids = {q["sample_id"] for q in st.get("questions") or [] if q.get("holdout_test")}
+    g = gate_mod.evaluate_gate_v2(cases, th, test_sample_ids=test_ids)
     st["last_gate"] = g
     st["last_cases"] = cases
     st["judge_source"] = source
