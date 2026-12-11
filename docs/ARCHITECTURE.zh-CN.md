@@ -386,8 +386,8 @@ GET /evidence?branch=&q=
     "nodeExe": "<NODE_EXE>",
     "ghidraInstallDir": "<GHIDRA_DIR>",
     "javaHome": "<<JDK25_DIR>（维护者实测示例）>",
-    "tempDir": "<D:/rea-tmp>",
-    "artifactRoots": ["<D:/rea-samples>"],   // 允许分析的样本白名单（外的路径 404）
+    "tempDir": "<REA_TMP_DIR>",
+    "artifactRoots": ["<REA_SAMPLES_DIR>"],   // 允许分析的样本白名单（外的路径 404）
     "inspectTimeoutSeconds": 60,
     "binaryTimeoutSeconds": 180,
     "artifactCacheSeconds": 180,
@@ -1437,7 +1437,7 @@ npm `rea-agents` 7.0.0）+ **Ghidra 12.2** provider 补上这一段，并自带 
 
 ### 19.3 安全边界
 
-- 路径白名单：只允许分析**分支工作区**与 `rea.artifactRoots`（如 `D:/rea-samples`）内的路径；
+- 路径白名单：只允许分析**分支工作区**与 `rea.artifactRoots`（如 `/path/to/artifact-samples`）内的路径；
   `realpath` 后比对前缀，`..` 与符号链接逃逸无效；`.git` 一律拒绝；白名单外 404；
 - 只读：`inspect`/`analyze`/`decompile`/`list-procedures` 不修改目标文件；
 - provider 状态可见：`GET /status.providers.rea` 报告 rea/Ghidra 是否就绪与缺失项（只做文件检查，不启进程）。
