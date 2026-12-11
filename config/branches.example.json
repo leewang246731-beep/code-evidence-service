@@ -1,0 +1,73 @@
+{
+  "host": "127.0.0.1",
+  "port": 9999,
+  "pollIntervalSeconds": 60,
+  "analyzeTimeoutSeconds": 3600,
+  "analyzeConcurrency": 1,
+  "analyzeStallSeconds": 300,
+  "rea": {
+    "cli": "<OFFLINE_HOME>/rea/package/scripts/rea.mjs",
+    "nodeExe": "${GITNEXUS_NODE_EXE}",
+    "ghidraInstallDir": "<GHIDRA_DIR>",
+    "javaHome": "<JDK25_DIR>",
+    "tempDir": "<REA_TMP_DIR>",
+    "artifactRoots": ["<REA_SAMPLES_DIR>"],
+    "inspectTimeoutSeconds": 60,
+    "binaryTimeoutSeconds": 180,
+    "artifactCacheSeconds": 180,
+    "binaryCacheSeconds": 600
+  },
+  "ragPort": 9998,
+  "nodeExe": "${GITNEXUS_NODE_EXE}",
+  "gitnexusCli": "${GITNEXUS_CLI_JS}",
+  "logDir": "${GITNEXUS_DAEMON_HOME}/logs",
+  "runDir": "${GITNEXUS_DAEMON_HOME}/run",
+  "layersPath": "${GITNEXUS_DAEMON_HOME}/layers.json",
+  "glossaryPath": "${GITNEXUS_DAEMON_HOME}/glossary.json",
+  "profile": {
+    "enabled": false,
+    "pythonExe": "${GITNEXUS_PYTHON_EXE}",
+    "maxDurationSeconds": 120,
+    "topN": 20
+  },
+  "env": {
+    "GITNEXUS_NO_UPDATE_NOTIFIER": "1",
+    "GITNEXUS_LBUG_EXTENSION_INSTALL": "load-only",
+    "GITNEXUS_FTS_CJK_SEGMENTATION": "none",
+    "GITNEXUS_EMBEDDING_URL": "${GITNEXUS_EMBEDDING_URL}",
+    "GITNEXUS_EMBEDDING_MODEL": "${GITNEXUS_EMBEDDING_MODEL}",
+    "GITNEXUS_EMBEDDING_API_KEY": "${GITNEXUS_EMBEDDING_API_KEY}",
+    "GITNEXUS_EMBEDDING_DIMS": "${GITNEXUS_EMBEDDING_DIMS}",
+    "GITNEXUS_EMBEDDING_BATCH_SIZE": "16",
+    "GITNEXUS_EMBEDDING_MIN_INTERVAL_MS": "100",
+    "HF_HOME": "${GITNEXUS_OFFLINE_HOME}/data/hf-cache",
+    "GITNEXUS_DIR": "${GITNEXUS_OFFLINE_HOME}/data"
+  },
+  "branches": [
+    {
+      "branch": "<BRANCH_A>",
+      "worktree": "<WORKTREE_A>",
+      "storage": "<INDEX_ROOT>/<SLOT_A>",
+      "name": "<ALIAS_A>",
+      "mode": "branch"
+    },
+    {
+      "branch": "<BRANCH_B>",
+      "worktree": "<WORKTREE_B>",
+      "storage": "<INDEX_ROOT>/<SLOT_B>",
+      "name": "<ALIAS_B>",
+      "mode": "branch",
+      "skipFts": true,
+      "embeddings": false,
+      "syncEmbeddings": true,
+      "noParseCache": true
+    },
+    {
+      "branch": "<BRANCH_C>",
+      "worktree": "<WORKTREE_C>",
+      "storage": "<INDEX_ROOT>/<SLOT_C>",
+      "name": "<ALIAS_C>",
+      "mode": "detached"
+    }
+  ]
+}

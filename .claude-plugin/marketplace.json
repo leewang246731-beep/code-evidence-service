@@ -1,0 +1,13 @@
+{
+  "name": "code-evidence-service",
+  "owner": { "name": "leewang246731-beep" },
+  "description": "Read-only code evidence service for AI agents: GitNexus code graph + Chinese RAG, dual-path /evidence, MCP tools, one-click installer.",
+  "plugins": [
+    {
+      "name": "code-evidence",
+      "source": "./",
+      "description": "Skill + MCP wiring for the local code evidence service (9999). Install the service first: node install/install.mjs",
+      "version": "1.0.0"
+    }
+  ]
+}

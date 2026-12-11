@@ -1,0 +1,9 @@
+# Code Evidence Service — RAG retrieval service (Python) dependencies
+# Tested with Python 3.13; see docs/ARCHITECTURE.zh-CN.md §4 for role of each package.
+jieba>=0.42.1
+rank-bm25>=0.2.2
+chromadb==1.5.9
+pymysql>=1.1
+pypdf>=4.0
+python-docx>=1.1
+numpy>=2.0

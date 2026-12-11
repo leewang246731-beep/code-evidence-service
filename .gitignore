@@ -1,0 +1,22 @@
+# runtime artifacts (never commit)
+node_modules/
+__pycache__/
+*.pyc
+secrets.env
+secrets*.env
+!config/secrets.env.example
+branches.json
+rag_config.json
+rag-server.cmd
+gitnexus-mcp.cmd
+install-autostart.ps1
+layers.json
+glossary.json
+logs/
+run/
+data/
+index/
+chroma-data/
+hf-cache/
+*.db
+*.log

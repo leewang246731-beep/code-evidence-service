@@ -1,0 +1,14 @@
+# Domain dictionary: business words the tokenizer does not know (jieba splits them into
+# single chars or merges them into other words). When a query contains one of these words
+# it is used verbatim as a retrieval term. One word per line; lines starting with # are
+# comments. Add your own words as your business grows; restart the retrieval service
+# (9998) after editing (corpus BM25 re-tokenizes on load; no re-embedding needed).
+#
+# The words below are the unit-test fixtures (test_rag.py) — keep them or the OOV/domain
+# tests will fail. They double as generic technical-vocabulary examples.
+续跑
+执行闸
+去重
+幂等
+自进化
+占比

@@ -1,0 +1,36 @@
+{
+  "host": "127.0.0.1",
+  "port": 9998,
+  "chromaDir": "${GITNEXUS_DAEMON_HOME}/rag/chroma-data",
+  "mysql": {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "${RAG_MYSQL_USER}",
+    "password": "${RAG_MYSQL_PASSWORD}",
+    "database": "gitnexus_rag"
+  },
+  "embedding": {
+    "url": "${GITNEXUS_EMBEDDING_URL}",
+    "model": "${GITNEXUS_EMBEDDING_MODEL}",
+    "apiKey": "${GITNEXUS_EMBEDDING_API_KEY}",
+    "dims": "${GITNEXUS_EMBEDDING_DIMS}",
+    "batchSize": 64
+  },
+  "repos": [
+    {
+      "repo": "<ALIAS_A>",
+      "worktree": "<WORKTREE_A>",
+      "branch": "<BRANCH_A>"
+    },
+    {
+      "repo": "<ALIAS_B>",
+      "worktree": "<WORKTREE_B>",
+      "branch": "<BRANCH_B>"
+    },
+    {
+      "repo": "<ALIAS_C>",
+      "worktree": "<WORKTREE_C>",
+      "branch": "<BRANCH_C>"
+    }
+  ]
+}

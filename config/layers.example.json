@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "exclude": [
+    "**/test_*.py",
+    "**/*_test.py",
+    "**/*.test.js",
+    "**/*.test.ts",
+    "**/tests/**",
+    "**/__pycache__/**"
+  ],
+  "layers": [
+    { "name": "api", "prefixes": ["app/api"] },
+    { "name": "application", "prefixes": ["app/application"] },
+    { "name": "domain", "prefixes": ["app/domain"] },
+    { "name": "repositories", "prefixes": ["app/repositories"] },
+    { "name": "adapters", "prefixes": ["app/adapters"] },
+    { "name": "ports", "prefixes": ["app/ports"] },
+    { "name": "workers", "prefixes": ["app/workers"] },
+    { "name": "views", "prefixes": ["frontend/src/views"] },
+    { "name": "components", "prefixes": ["frontend/src/components"] },
+    { "name": "api-client", "prefixes": ["frontend/src/api"] }
+  ],
+  "forbidden": [
+    { "from": "repositories", "to": "api" },
+    { "from": "domain", "to": "adapters" },
+    { "from": "domain", "to": "repositories" },
+    { "from": "ports", "to": "adapters" },
+    { "from": "api-client", "to": "components" },
+    { "from": "views", "to": "views", "selfSubtreesAllowed": true }
+  ]
+}
