@@ -129,3 +129,63 @@ def judge_mode(cfg):
 def _citation_ok(reply_text):
     """引用规范（硬指标）：回答里必须出现 路径:行号 形式的引用（确定性，不信任判官）。"""
     return bool(re.search(r"[\w./\-]+\.(py|js|ts|jsx|tsx|vue|mjs|md):\d{1,5}", reply_text or ""))
+
+
+
+# ---------- 判官配置热切换（改文件即生效：evo_cli 每次调用都重新读取） ----------
+def cfg_path(repo_root=None):
+    import os
+    root = repo_root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(root, "evolution", "evolution_config.json")
+
+
+DEFAULT_JUDGE_CFG = {"mode": "client", "api_url": "", "api_model": "", "api_key": ""}
+
+
+def load_judge_cfg(repo_root=None):
+    """容忍缺失：evolution_config.json 不存在时返回出厂默认（运维台/测试环境友好）。"""
+    import os
+    p = cfg_path(repo_root)
+    if not os.path.isfile(p):
+        return dict(DEFAULT_JUDGE_CFG)
+    with open(p, encoding="utf-8-sig") as f:
+        cfg = json.load(f)
+    jc = cfg.get("judge") or {}
+    return {"mode": jc.get("mode", "client"),
+            "api_url": jc.get("api_url", ""),
+            "api_model": jc.get("api_model", ""),
+            "api_key_set": bool(jc.get("api_key"))}
+
+
+def update_judge_cfg(repo_root=None, api_model=None, api_url=None, api_key=None, mode=None):
+    """原子更新判官配置：写临时文件 + os.replace；旧配置备份为 .bak。
+    生效语义：下一次 new-run / step 进程启动时读取——不影响正在运行的轮次。"""
+    import os
+    p = cfg_path(repo_root)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    if os.path.isfile(p):
+        with open(p, encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+    else:
+        cfg = {}
+    bak = p + ".bak"
+    if os.path.isfile(p):
+        import shutil
+        shutil.copy2(p, bak)
+    jc = cfg.setdefault("judge", {})
+    if mode is not None:
+        if mode not in ("client", "api"):
+            raise ValueError("mode 只能是 client 或 api")
+        jc["mode"] = mode
+    if api_url is not None:
+        jc["api_url"] = api_url
+    if api_model is not None:
+        jc["api_model"] = api_model
+    if api_key:
+        jc["api_key"] = api_key
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, p)
+    return {"mode": jc.get("mode", "client"), "api_url": jc.get("api_url", ""),
+            "api_model": jc.get("api_model", ""), "api_key_set": bool(jc.get("api_key"))}

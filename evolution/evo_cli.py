@@ -143,6 +143,17 @@ def cmd_patrol(args):
     patrol_loop(cfg["storage_root"], db, cfg)
 
 
+def cmd_judge_model(args):
+    from lib.judge import update_judge_cfg
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    out = update_judge_cfg(repo_root=repo_root, api_model=args.model, api_url=args.api_url,
+                           api_key=args.api_key, mode=args.mode)
+    print(json.dumps({"ok": True, **out,
+                      "note": "热切换完成：下一次 step/new-run 即用新判官模型，无需重启"},
+                     ensure_ascii=False, indent=2))
+
+
 def cmd_console(args):
     cfg = _cfg()
     from console import serve
@@ -176,6 +187,10 @@ def main():
     s.add_argument("--once", action="store_true"); s.set_defaults(fn=cmd_patrol)
     s = sub.add_parser("console"); s.add_argument("--port", default="15177")
     s.set_defaults(fn=cmd_console)
+    s = sub.add_parser("judge-model"); s.add_argument("--model", required=True)
+    s.add_argument("--api-url"); s.add_argument("--api-key")
+    s.add_argument("--mode", choices=["client", "api"])
+    s.set_defaults(fn=cmd_judge_model)
     args = ap.parse_args()
     args.fn(args)
 
