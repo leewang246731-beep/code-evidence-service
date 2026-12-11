@@ -200,6 +200,9 @@ async function main() {
   const port = flags.port || '9999';
   const ragPort = flags.ragPort || '9998';
   plan.port = port; plan.ragPort = ragPort;
+  // effective ports: CLI flag wins, then branches file, then default
+  let effPort = Number(flags.port || branches?.port || port);
+  let effRagPort = Number(flags.ragPort || branches?.ragPort || ragPort);
 
   let branches = null;
   if (flags.branches) {
@@ -262,8 +265,8 @@ async function main() {
       if (b.storage && !b.storage.includes('<')) fs.mkdirSync(path.dirname(path.resolve(b.storage)), { recursive: true });
     }
     rendered.host = '127.0.0.1';
-    rendered.port = Number(flags.port || branches?.port || port);
-    rendered.ragPort = Number(flags.ragPort || branches?.ragPort || ragPort);
+    rendered.port = effPort;
+    rendered.ragPort = effRagPort;
     rendered.nodeExe = '${GITNEXUS_NODE_EXE}';
     rendered.gitnexusCli = '${GITNEXUS_CLI_JS}';
     rendered.logDir = '${GITNEXUS_DAEMON_HOME}/logs';
@@ -275,7 +278,7 @@ async function main() {
     fs.writeFileSync(path.join(daemonHome, 'branches.json'), JSON.stringify(rendered, null, 2) + '\n');
     // render rag_config.json
     const ragT = JSON.parse(fs.readFileSync(path.join(CONFIG_SRC, 'rag_config.example.json'), 'utf8'));
-    ragT.port = Number(flags.ragPort || branches?.ragPort || ragPort);
+    ragT.port = effRagPort;
     ragT.chromaDir = '${GITNEXUS_DAEMON_HOME}/rag/chroma-data';
     if (branches) ragT.repos = branches.branches.map((b) => ({ repo: b.name, worktree: b.worktree, branch: b.branch }));
     fs.writeFileSync(path.join(daemonHome, 'rag', 'rag_config.json'), JSON.stringify(ragT, null, 2) + '\n');
@@ -362,7 +365,7 @@ async function main() {
         'code-evidence': {
           command: plan.nodeExe,
           args: [path.join(daemonHome, 'evidence-mcp.mjs')],
-          env: { EVIDENCE_BASE_URL: `http://127.0.0.1:${port}` },
+          env: { EVIDENCE_BASE_URL: `http://127.0.0.1:${effPort}` },
         },
       },
     }, null, 2);
@@ -387,8 +390,8 @@ async function main() {
   3) validate:  node daemon.js check         (in ${daemonHome})
   4) start RAG (win):  rag\\rag-server.cmd     (or: ${plan.pyExe} rag\\rag_server.py)
   5) start daemon:     node daemon.js         (or register autostart)
-  6) verify:  curl http://127.0.0.1:${port}/status
-              curl -G --data-urlencode "branch=<your-branch>" --data-urlencode "q=<keyword>" http://127.0.0.1:${port}/evidence
+  6) verify:  curl http://127.0.0.1:${effPort}/status
+              curl -G --data-urlencode "branch=<your-branch>" --data-urlencode "q=<keyword>" http://127.0.0.1:${effPort}/evidence
   7) MCP config snippet: ${path.join(root, 'mcp-config-snippet.json')}  (per-client: docs/CLIENTS.zh-CN.md)
 `);
   } else {

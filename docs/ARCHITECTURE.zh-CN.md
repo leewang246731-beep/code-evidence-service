@@ -384,8 +384,8 @@ GET /evidence?branch=&q=
   "rea": {                           // 产物侧证据 provider（rea + Ghidra），可选
     "cli": "<OFFLINE_HOME>/rea/package/scripts/rea.mjs",
     "nodeExe": "<NODE_EXE>",
-    "ghidraInstallDir": "<D:/tools/ghidra>",
-    "javaHome": "<D:/tools/jdk-25>",
+    "ghidraInstallDir": "<GHIDRA_DIR>",
+    "javaHome": "<<JDK25_DIR>（维护者实测示例）>",
     "tempDir": "<D:/rea-tmp>",
     "artifactRoots": ["<D:/rea-samples>"],   // 允许分析的样本白名单（外的路径 404）
     "inspectTimeoutSeconds": 60,
@@ -1448,7 +1448,7 @@ npm `rea-agents` 7.0.0）+ **Ghidra 12.2** provider 补上这一段，并自带 
 - rea 官方要求 Node ≥24.22.1，本机 24.21.0——已将包内 `engines.node` 改为 `>=24.21.0`（原件备份
   `package.json.orig`），实测 MCP、静态解析、Ghidra 分析全部正常；
 - **Ghidra 12.2 要求 JDK 25**（`application.java.min=25`），JDK 21 不够——已随包部署
-  `D:/tools/jdk-25`（Temurin 25.0.5.1+2），启动器显式注入 `JAVA_HOME`；
+  `<JDK25_DIR>（维护者实测示例）`（Temurin 25.0.5.1+2），启动器显式注入 `JAVA_HOME`；
 - Windows 上 Ghidra 支持是 rea 的**实验性只读 P0**：PE/DOS/raw 可反汇编+伪代码；改名/注释等编辑
   不落盘；ELF/Mach-O 深度反编译仍受限（静态解析可用）；
 - `rea doctor` 全链自检：ghidra 配置/平台/架构/安装/版本/headless/native_decompiler/java

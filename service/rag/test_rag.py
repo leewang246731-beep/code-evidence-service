@@ -19,7 +19,7 @@ sys.path.insert(0, HERE)
 if not os.path.exists(os.path.join(HERE, "rag_config.json")):
     raise unittest.SkipTest(
         "rag_config.json 不存在（本环境尚未部署 RAG 服务）；"
-        "复制 03-配置模板/rag_config.example.json 后再运行完整测试"
+        "复制 config/rag_config.example.json 为 rag_config.json（或跑一次 install/install.mjs）后再运行完整测试"
     )
 
 import rag_server as R  # noqa: E402

@@ -34,8 +34,8 @@ import process from 'node:process';
 import { EOL } from 'node:os';
 
 const BASE = (process.env.EVIDENCE_BASE_URL || 'http://127.0.0.1:9999').replace(/\/+$/, '');
-const _t = Number(process.env.EVIDENCE_TIMEOUT_MS);
-const TIMEOUT_MS = Number.isFinite(_t) && _t > 0 ? _t : 120000;
+const configuredTimeout = Number(process.env.EVIDENCE_TIMEOUT_MS);
+const TIMEOUT_MS = Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 120000;
 const MAX_OUT = 50000; // keep MCP responses context-friendly; evidence service already bounds most payloads
 
 function j(o) { return JSON.stringify(o); }

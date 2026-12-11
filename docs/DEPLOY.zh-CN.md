@@ -11,7 +11,7 @@
 |---|---|---|
 | 操作系统 | Windows 10/11 或 Windows Server | 任务计划程序、`cmd` 启动器 |
 | Node.js | 24.x | 建议使用 GitNexus 离线包自带的 Node，避免 PATH 漂移 |
-| GitNexus | CLI 1.6.12 离线包 | 包含 `node.exe`、`dist/cli/index.js`、模型缓存目录 |
+| GitNexus | CLI 1.6.12（开源版经公网 npm 安装：npm install -g gitnexus@1.6.12；离线包仅内网定制场景使用） | 包含 `node.exe`、`dist/cli/index.js`、模型缓存目录 |
 | Python | 3.13.x 虚拟环境 | 安装 `jieba rank-bm25 chromadb pymysql pypdf python-docx numpy` |
 | MySQL | 8.4.x（可选，仅 RAG 镜像/审计；缺省降级运行） | 库名 `gitnexus_rag`（服务会自动建表） |
 | Git | 系统安装版 | 守护进程用绝对路径调用 |
@@ -60,11 +60,11 @@
 ### 2.1 复制模板
 
 ```cmd
-copy config（开源仓库）\branches.example.json   <DAEMON_HOME>\branches.json
-copy config（开源仓库）\rag_config.example.json <DAEMON_HOME>\rag\rag_config.json
-copy config（开源仓库）\layers.example.json     <DAEMON_HOME>\layers.json
-copy config（开源仓库）\rag-server.example.cmd  <DAEMON_HOME>\rag\rag-server.cmd
-copy config（开源仓库）\secrets.env.example     <DAEMON_HOME>\secrets.env
+copy config\branches.example.json   <DAEMON_HOME>\branches.json
+copy config\rag_config.example.json <DAEMON_HOME>\rag\rag_config.json
+copy config\layers.example.json     <DAEMON_HOME>\layers.json
+copy config\rag-server.example.cmd  <DAEMON_HOME>\rag\rag-server.cmd
+copy config\secrets.env.example     <DAEMON_HOME>\secrets.env
 ```
 
 ### 2.2 替换占位符
@@ -157,7 +157,7 @@ GET /evidence?branch=<BRANCH_A>&q=<任意业务词>
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File `
-  <包目录>\config（开源仓库）\install-autostart.example.ps1 `
+  <包目录>\config\install-autostart.example.ps1 `
   -DaemonHome "<DAEMON_HOME>" `
   -NodeExe "<GITNEXUS_NODE_EXE>" `
   -PythonExe "<GITNEXUS_PYTHON_EXE>"
@@ -178,7 +178,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File `
 
 ## 5. 接入 MCP（可选）
 
-1. 复制 `config（开源仓库）\gitnexus-mcp.example.cmd` 到 `<GITNEXUS_OFFLINE_HOME>\gitnexus-mcp.cmd`；
+1. 复制 `config\gitnexus-mcp.example.cmd` 到 `<GITNEXUS_OFFLINE_HOME>\gitnexus-mcp.cmd`；
 2. 替换文件里的 `<DAEMON_HOME>`、`<OFFLINE_HOME>`、`<EMBEDDING_BASE_URL>`；
 3. 在支持 MCP 的客户端配置：
 

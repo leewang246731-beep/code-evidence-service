@@ -74,7 +74,21 @@ EVIDENCE_BASE_URL = "http://127.0.0.1:9999"
 | 项 | 说明 |
 |---|---|
 | 技能 | 安装器探测 `DSH_HOME` 环境变量 / `D:\DeepSeekHarness` / `~\DeepSeekHarness`，找到即复制到 `<DSH>\skills\code-evidence\`；未找到时按你 DSH 版本的技能目录手动复制 `skills/code-evidence/` |
-| MCP | DSH 支持 MCP stdio 服务（JSON 形态与 Claude 同形；以你的 DSH 版本文档为准）：把上面 ZCode 的 `mcpServers` JSON 配进 DSH 的 MCP 设置 |
+| MCP | DSH 支持 MCP stdio 服务（JSON 形态与 Claude 同形）。可直接粘贴（路径换成你的安装目录）：
+
+```json
+{
+  "mcpServers": {
+    "code-evidence": {
+      "command": "node",
+      "args": ["D:\\evidence\\daemon\\evidence-mcp.mjs"],
+      "env": { "EVIDENCE_BASE_URL": "http://127.0.0.1:9999" }
+    }
+  }
+}
+```
+
+若你的 DSH 版本配置格式不同，以其文档为准（服务侧无需任何改动，它只是普通 HTTP+stdio） |
 | 验证 | 在 DSH 对话里问「订单 API 在哪实现」——AI 应先调 evidence_search / HTTP 9999 |
 
 ---
