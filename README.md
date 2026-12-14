@@ -200,7 +200,6 @@ code-evidence-service/
 | [Embedding config guide](./docs/EMBEDDING.zh-CN.md) | Cloud API / local Ollama / zero-key mock |
 | [Per-client integration](./docs/CLIENTS.zh-CN.md) | ZCode / Claude Code / DeepSeek Harness / Codex per-client wiring |
 | [Skill SOP](./skills/code-evidence/SKILL.md) | The operating manual your AI loads |
-| [Embedding guide](./docs/EMBEDDING.zh-CN.md) | Cloud API / local Ollama / zero-key mock |
 | [Third-party notices](./THIRD-PARTY-NOTICES.md) | License boundaries (GitNexus PolyForm Noncommercial etc.) |
 
 ## Requirements

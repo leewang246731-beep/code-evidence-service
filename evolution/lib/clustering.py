@@ -63,25 +63,53 @@ def cluster_signals(signals, *, similarity_threshold=0.45):
     for category, group in sorted(groups.items()):
         group = sorted(group, key=lambda x: (-len(x.get("sample_ids") or []), x.get("summary", "")))
         assigned = []
+        inv = {}  # token -> list of cluster indices in assigned (lazy-built when len(assigned) >= 16)
         for sig in group:
-            tokens = _bigram_tokens(sig.get("summary"))
+            summary = sig.get("summary", "")
+            tokens = _bigram_tokens(summary)
+            n_tok = len(tokens)
             merged_into = None
-            for cluster in assigned:
-                if _contains_opposite(cluster["summary"], sig.get("summary")):
-                    continue  # 方向冲突门：相反动作不合并
-                sim = _jaccard(_bigram_tokens(cluster["summary"]), tokens)
-                if sim >= similarity_threshold:
-                    merged_into = cluster
-                    break
+            if n_tok and assigned:
+                if len(assigned) >= 16:
+                    cand_idxs = set()
+                    for tok in tokens:
+                        idxs = inv.get(tok)
+                        if idxs:
+                            cand_idxs.update(idxs)
+                    iter_idxs = sorted(cand_idxs)
+                else:
+                    iter_idxs = range(len(assigned))
+                for idx in iter_idxs:
+                    cluster = assigned[idx]
+                    c_tok = cluster["_tokens"]
+                    n_c = len(c_tok)
+                    # Jaccard 上界剪枝：min(|A|,|B|) / max(|A|,|B|) < threshold 必不达标
+                    if min(n_tok, n_c) / max(n_tok, n_c) < similarity_threshold:
+                        continue
+                    if _contains_opposite(cluster["summary"], summary):
+                        continue  # 方向冲突门：相反动作不合并
+                    inter = len(tokens & c_tok)
+                    if inter / (n_tok + n_c - inter) >= similarity_threshold:
+                        merged_into = cluster
+                        break
             if merged_into is not None:
                 merged_into["sample_ids"] = sorted(set(merged_into["sample_ids"]) |
                                                    set(sig.get("sample_ids") or []))
                 merged_into["signals"].append(sig)
             else:
-                assigned.append({"summary": sig.get("summary", ""),
+                idx = len(assigned)
+                assigned.append({"summary": summary,
                                  "category": category,
+                                 "_tokens": tokens,
                                  "sample_ids": sorted(set(sig.get("sample_ids") or [])),
                                  "signals": [sig]})
+                if len(assigned) == 16:
+                    for i, cl in enumerate(assigned):
+                        for tok in cl["_tokens"]:
+                            inv.setdefault(tok, []).append(i)
+                elif len(assigned) > 16:
+                    for tok in tokens:
+                        inv.setdefault(tok, []).append(idx)
         for cluster in assigned:
             cid = hashlib.sha1((category + "|" + cluster["summary"]).encode("utf-8")).hexdigest()[:12]
             clusters.append({"cluster_id": "cl-" + cid, "category": category,

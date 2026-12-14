@@ -623,10 +623,7 @@ JUDGE_DIMS = {"证据定位准确性": {"hard": True}, "引用规范": {"hard": 
                "追问消解度": {"hard": False}}
 
 
-def _citation_ok(reply_text):
-    """引用规范（硬指标）：回答里必须出现 路径:行号 形式的引用。"""
-    import re as _re
-    return bool(_re.search(r"[\w./\\-]+\.(py|js|ts|jsx|tsx|vue|mjs|md):\d{1,5}", reply_text or ""))
+# _citation_ok 从 lib/judge.py 导入（模块级已导入——单一来源，不再本地定义）
 
 
 def _hard_metrics_for(reply_data):

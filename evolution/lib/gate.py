@@ -15,8 +15,6 @@
 - test_delta：固定考题子集（防泄漏划分出的 holdout）的 Δ 不得为负；
 - regression_rate：基线达标而候选明显低于基线（超过 borderline）的题占比。
 """
-from .leak_check import DEFAULT_TEST_RATIO
-
 MIN_IMPROVE = 0.01
 MAX_REGRESSION_RATE = 0.10
 MIN_EVALUATED_RATIO = 0.8
@@ -37,31 +35,23 @@ def evaluate_gate_v2(cases, th, test_sample_ids=None):
     valid = [c for c in evaluated if c["verdict"] != "invalid"]
     valid_ratio = len(valid) / len(cases) if cases else 0.0
 
-    deltas = []
-    for c in valid:
-        if c["baseline_score"] is not None and c["candidate_score"] is not None:
-            deltas.append((c, c["candidate_score"] - c["baseline_score"]))
+    deltas = [(c, c["candidate_score"] - c["baseline_score"])
+              for c in valid
+              if c.get("baseline_score") is not None and c.get("candidate_score") is not None]
 
-    degraded = [(c, d) for c, d in deltas if d < -borderline]
+    regressed = [(c, d) for c, d in deltas if d < -borderline]
     improved = [(c, d) for c, d in deltas if d > borderline]
-    regressed = [c for c, d in deltas if d < -borderline]
-    reg_rate = len(degraded) / len(deltas) if deltas else None
-
-    overall_cand = (sum(c["candidate_score"] for c in valid) / len(valid)) if valid else None
-    overall_base = (sum(c["baseline_score"] for c in valid) / len(valid)) if valid else None
-    overall_delta = (overall_cand - overall_base) if (overall_cand is not None and overall_base is not None) else None
+    reg_rate = len(regressed) / len(deltas) if deltas else None
+    overall_delta = (sum(d for _, d in deltas) / len(deltas)) if deltas else None
 
     # 满意题修复增量（引发进化的题必须改善 ≥ min_improve）
-    dis_cases = [c for c in valid if c.get("dissatisfied")]
     dis_deltas = [d for c, d in deltas if c.get("dissatisfied")]
     issue_repair_delta = (sum(dis_deltas) / len(dis_deltas)) if dis_deltas else None
 
     # 固定考题子集（holdout test）Δ
     test_ids = set(test_sample_ids or [])
-    test_pairs = [(c, c["candidate_score"] - c["baseline_score"]) for c, d in deltas
-                  if c["sample_id"] in test_ids
-                  and c["baseline_score"] is not None and c["candidate_score"] is not None]
-    test_delta = (sum(d for _, d in test_pairs) / len(test_pairs)) if test_pairs else None
+    test_deltas = [d for c, d in deltas if c["sample_id"] in test_ids]
+    test_delta = (sum(test_deltas) / len(test_deltas)) if test_deltas else None
 
     stats = {"total": len(cases), "evaluated": len(evaluated), "valid": len(valid),
              "valid_ratio": round(valid_ratio, 4), "improved": len(improved),
@@ -91,7 +81,7 @@ def evaluate_gate_v2(cases, th, test_sample_ids=None):
         _fail("FAIL_NO_GAIN", "没有任何题实质提升（全部 unchanged 或退步）")
     elif reg_rate > max_reg:
         _fail("FAIL_REGRESSION", "退化率 %.4f > 上限 %.2f" % (reg_rate, max_reg))
-    elif issue_repair_delta is not None and issue_repair_delta < min_improve and dis_cases:
+    elif issue_repair_delta is not None and issue_repair_delta < min_improve:
         _fail("FAIL_NO_GAIN", "满意题修复增量 %.4f < min_improve %.2f（没治好最初引发进化的题）"
               % (issue_repair_delta, min_improve))
     elif test_delta is not None and test_delta < 0:
