@@ -1,0 +1,32 @@
+name: verify
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # 项目以 Windows 为主（.cmd 启动器、netstat 等）；统一在 windows runner 跑。
+    runs-on: windows-latest
+    steps:
+      # 加固建议：生产上把 actions/* 固定到 commit SHA（这里用版本标签便于阅读）。
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: verify (js-syntax · js-tests · py-evolution · py-rag · secret-scan)
+        run: node scripts/verify.mjs --out verify-report.txt
+      - name: upload verify report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-report
+          path: verify-report.txt

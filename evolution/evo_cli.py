@@ -166,6 +166,18 @@ def cmd_rollback(args):
     print(json.dumps(rollback_to(cfg, args.baseline_dir), ensure_ascii=False, indent=2))
 
 
+def cmd_rollback_sop(args):
+    cfg = _cfg()
+    from lib.adopter import rollback_sop
+    print(json.dumps(rollback_sop(cfg.get("skill_targets", []), args.run_id), ensure_ascii=False, indent=2))
+
+
+def cmd_promote_sop(args):
+    cfg = _cfg()
+    from lib.adopter import promote_sop
+    print(json.dumps(promote_sop(cfg, cfg["storage_root"], args.run_id), ensure_ascii=False, indent=2))
+
+
 def main():
     ap = argparse.ArgumentParser("evo_cli")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -183,6 +195,10 @@ def main():
     s = sub.add_parser("report"); s.add_argument("--run-id", required=True); s.set_defaults(fn=cmd_report)
     s = sub.add_parser("rollback"); s.add_argument("--baseline-dir", required=True)
     s.set_defaults(fn=cmd_rollback)
+    s = sub.add_parser("rollback-sop"); s.add_argument("--run-id", required=True)
+    s.set_defaults(fn=cmd_rollback_sop)
+    s = sub.add_parser("promote-sop"); s.add_argument("--run-id", required=True)
+    s.set_defaults(fn=cmd_promote_sop)
     s = sub.add_parser("patrol"); s.add_argument("--loop", action="store_true")
     s.add_argument("--once", action="store_true"); s.set_defaults(fn=cmd_patrol)
     s = sub.add_parser("console"); s.add_argument("--port", default="15177")

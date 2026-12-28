@@ -3,7 +3,7 @@
 - 日期：2026-12-25
 - 状态：proposed（AI 起草；人工审阅后改 accepted）
 - 参与者：AI 助手（ZCode）、仓库维护者（待审）
-- 关联：`scripts/verify.mjs`、`.github/workflows/verify.yml`、`README.md`、`README.zh-CN.md`、`service/test/`
+- 关联：`scripts/verify.mjs`、`docs/ci/verify.workflow.yml`（CI 模板）、`README.md`、`README.zh-CN.md`、`service/test/`
 
 ## 背景（Context）
 
@@ -25,7 +25,7 @@
    - Python 解释器探测：Windows 依次 `py -3.11` → `py -3` → `python` → `python3`（探测 `-c "import sys;print(version)"` exit 0 才用，排除 Windows 应用商店占位符）。
 2. 新增 **JS 冒烟测试** `service/test/queue.test.js`（并发上限 / 不丢任务 / 异常不阻塞 / 非法 concurrency）与
    `service/test/srcloc.test.js`（isSourceFile / scanDefs / verifySymbolLines 的 lineVerified + lineCorrected）共 6 条。
-3. 新增 CI `.github/workflows/verify.yml`（`windows-latest`，node 24，python 3.11；产物 `verify-report.txt`）。
+3. 新增 CI 模板 `docs/ci/verify.workflow.yml`（`windows-latest`，node 24，python 3.11；产物 `verify-report.txt`）——复制到 `.github/workflows/verify.yml` 即启用（本次推送所用 token 无 `workflow` scope，故以模板入库）。
 4. README（英文 + 中文）加 **Verify / 验证** 小节；`AGENTS.md` §2 规定「只认 verify 一个总入口」。
 5. 不改既有 Python 测试的发现语义。
 

@@ -27,6 +27,16 @@ CREATE TABLE IF NOT EXISTS evo_run (
   rounds_used          INT NOT NULL DEFAULT 0,
   max_rounds           INT NOT NULL,
   stop_reason          VARCHAR(255) NULL,                 -- no_improvement_streak/budget/root_pool_exhausted/user_cancel/gate_rejected_max
+  -- 审计字段（2026-12-28 增补；已有旧库请执行 evolution/migrations/2026-12-28-evo_run-audit.sql）
+  baseline_sha256      CHAR(64)     NULL,                 -- 转正前基线策略指纹（evo_baseline.pointer_sha256）
+  candidate_sha256     CHAR(64)     NULL,                 -- 本 run 转正采用的候选策略指纹（= evo_baseline.pointer_sha256）
+  sop_sha256           CHAR(64)     NULL,                 -- SOP 增补文件哈希（无则 NULL）
+  gate_verdict         VARCHAR(32)  NULL,                 -- 最近一次门禁结论（PASS / FAIL_* / INCONCLUSIVE）
+  judge_mode           VARCHAR(16)  NULL,                 -- client / api（本轮判官执行方式快照）
+  judge_model          VARCHAR(128) NULL,                 -- api 模式为模型名；client 模式记 client
+  adopted_version      INT          NULL,                 -- 本 run 转正产生的 evo_baseline.version
+  adopted_by           VARCHAR(16)  NULL,                 -- auto / human
+  adopted_at           DATETIME     NULL,                 -- 转正时间（UTC）
   created_at           DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at           DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

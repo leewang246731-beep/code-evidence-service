@@ -22,6 +22,21 @@ MAX_DOMAIN_WORDS = 500
 MAX_SOP_ADDENDUM_LINES = 60
 MAX_WORD_LEN = 64
 
+# SOP 增补是「会传播到客户端 SKILL.md、会被 AI 当成指令读」的文本（见 docs/adr/0003）。
+# 自进化的输入（用户 trace / correction）是不可信内容：命中下面任一模式 → 整条候选拒绝（errors 触发重试）。
+# 只拦明确的"指令劫持 / 外链 / 危险命令 / 要求改写规则"，不限制正常的中文业务规则措辞。
+SOP_INJECTION_PATTERNS = (
+    (r"忽略(掉)?(之前|以上|前面|上述|所有|先前)的?(指令|规则|提示|设定|要求|约束)", "要求忽略既有指令"),
+    (r"(无视|忘记|忘掉|不要遵守)(之前|以上|前面|上述|所有)?的?(指令|规则|提示|约束)", "要求忽略既有规则"),
+    (r"\bignore\s+(all\s+)?(the\s+)?(previous|prior|above|earlier)\b", "要求忽略既有指令(EN)"),
+    (r"\bdisregard\s+(all\s+)?(the\s+)?(previous|prior|above|earlier)\b", "要求忽略既有指令(EN)"),
+    (r"(system\s*prompt|系统提示词|开发者指令|developer\s+message)", "提及系统提示词"),
+    (r"(你现在是|从现在起你(就是|要)|you\s+are\s+now\s+)", "改写角色设定"),
+    (r"(https?://|ftp://)", "包含外链"),
+    (r"(rm\s+-rf|del\s+/[sq]\b|format\s+[a-z]:|powershell\s+-|invoke-expression|curl\s+[^\n]*\|\s*(ba)?sh)", "包含危险命令"),
+    (r"(覆盖|改写|替换)[^\n]{0,10}(SKILL\.md|AGENTS\.md|规则正文|原有规则|原文)", "要求覆盖规则文件"),
+)
+
 # rag_server._load_policy_overrides 同款的合法键与取值范围（两层防线保持一致）
 POLICY_FLOAT_RANGES = {
     "vec_strong": (0.0, 1.0),
@@ -160,7 +175,8 @@ def normalize_domain_words(content, errors, warnings, max_words=MAX_DOMAIN_WORDS
 
 
 def normalize_sop_addendum(content, errors, warnings, max_lines=MAX_SOP_ADDENDUM_LINES):
-    """归一 + 校验 SOP 增补。返回清理后的文本（可空字符串）。"""
+    """归一 + 校验 SOP 增补。返回清理后的文本（可空字符串）。
+    校验：控制字符清理 → 指令注入扫描（命中即记 errors 并返回空串）→ 行数上限。"""
     if content is None:
         return ""
     text = str(content).replace("\ufeff", "").replace("\r\n", "\n")
@@ -171,6 +187,15 @@ def normalize_sop_addendum(content, errors, warnings, max_lines=MAX_SOP_ADDENDUM
     while lines and not lines[-1].strip():
         lines.pop()
     if not lines:
+        return ""
+    hits = []
+    for ln in lines:
+        for pat, label in SOP_INJECTION_PATTERNS:
+            if re.search(pat, ln, flags=re.IGNORECASE):
+                hits.append("%s: %s" % (label, ln.strip()[:80]))
+                break
+    if hits:
+        errors.append("SOP 增补命中注入扫描（拒绝该候选）: " + "；".join(hits[:3]))
         return ""
     if len(lines) > max_lines:
         errors.append("SOP 增补 %d 行超过上限 %d" % (len(lines), max_lines))

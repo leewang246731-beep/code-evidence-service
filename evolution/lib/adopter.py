@@ -145,6 +145,66 @@ def propagate_sop(sop_addendum_path, skill_targets, run_id):
     return done, failed
 
 
+def rollback_sop(skill_targets, run_id):
+    """撤销 propagate_sop 追加到各端 SKILL.md 的增补段（按 run 标记精确切除，只动那一节）。
+    增补段格式固定为 `## 自进化增补（<run_id>）` 起头；若其后还有别的 run 的增补段，只删本节。
+    幂等：文件不存在或已无该标记 → 记入 missing。返回 {"removed","missing","failed"}。"""
+    hdr = "## 自进化增补（%s）" % run_id
+    removed, missing, failed = [], [], []
+    for t in skill_targets or []:
+        t = os.path.expanduser(t)
+        sk = os.path.join(t, "SKILL.md")
+        if not os.path.isfile(sk):
+            missing.append(t)
+            continue
+        try:
+            with open(sk, encoding="utf-8") as f:
+                text = f.read()
+            idx = text.find(hdr)
+            if idx < 0:
+                missing.append(t)
+                continue
+            nxt = text.find("## 自进化增补（", idx + len(hdr))
+            end = nxt if nxt >= 0 else len(text)
+            before = text[:idx].rstrip("\n")
+            after = text[end:].lstrip("\n")
+            if before and after:
+                new_text = before + "\n\n" + after
+            elif before:
+                new_text = before + "\n"
+            else:
+                new_text = after
+            with open(sk, "w", encoding="utf-8", newline="\n") as f:
+                f.write(new_text)
+            removed.append(t)
+        except Exception as e:  # noqa: BLE001
+            failed.append("%s（%s）" % (t, e))
+    return {"removed": removed, "missing": missing, "failed": failed}
+
+
+def stage_sop_shadow(sop_addendum_path, storage_root, run_id):
+    """SOP 影子模式（sop_shadow=true，默认）：只把增补写进本 run 的 sop-shadow 目录，
+    **不碰**客户端 SKILL.md；由人审后用 promote_sop / `evo_cli promote-sop --run-id <run>` 再传播。
+    返回影子文件绝对路径；没有增补返回 None。"""
+    if not sop_addendum_path or not os.path.isfile(sop_addendum_path):
+        return None
+    shadow_dir = os.path.join(storage_root, "runs", run_id, "sop-shadow")
+    os.makedirs(shadow_dir, exist_ok=True)
+    dst = os.path.join(shadow_dir, "SKILL-ADDENDUM.md")
+    copy_retry(sop_addendum_path, dst)
+    return dst
+
+
+def promote_sop(cfg, storage_root, run_id):
+    """把影子模式落盘的 SOP 增补传播到 skill_targets（人审后手工执行；幂等，可 rollback_sop 撤销）。"""
+    src = os.path.join(storage_root, "runs", run_id, "sop-shadow", "SKILL-ADDENDUM.md")
+    if not os.path.isfile(src):
+        return {"ok": False, "reason": "没有影子 SOP 增补（该 run 未走影子模式或没有 SOP 增补）: " + src}
+    done, failed = propagate_sop(src, cfg.get("skill_targets", []), run_id)
+    return {"ok": len(failed) == 0, "done": done, "failed": failed,
+            "rollback_cmd": "evo_cli rollback-sop --run-id %s" % run_id}
+
+
 def adopt(cfg, candidate_policy_dir, run_id, db, storage_root, sop_addendum_path=None, backup_dir=None):
     """候选转正：应用候选 + 重启验收 + SOP 追加传播 + 基线指针前移。
     backup_dir 由调用方（调度器在 apply_candidate 前已备份基线）提供；缺基线备份 = 拒绝转正。
@@ -163,17 +223,31 @@ def adopt(cfg, candidate_policy_dir, run_id, db, storage_root, sop_addendum_path
         if not ok2:
             return {"ok": False, "reason": "回滚后服务仍未恢复（严重）: " + detail2, "restored": restored}
         return {"ok": False, "reason": "重启验收失败（已自动回滚基线策略）: " + detail, "restored": restored}
-    sop_done, sop_failed = [], []
+    # SOP 增补：默认影子模式（sop_shadow=true）——只落本 run 的 sop-shadow 目录，不碰客户端 SKILL.md；
+    # 人审后 `evo_cli promote-sop --run-id <run>` 再传播。显式 sop_shadow=false 才自动传播（兼容旧行为）。
+    sop_done, sop_failed, sop_shadowed = [], [], []
     if sop_addendum_path:
-        sop_done, sop_failed = propagate_sop(sop_addendum_path, cfg.get("skill_targets", []), run_id)
+        if cfg.get("sop_shadow", True):
+            shadow_file = stage_sop_shadow(sop_addendum_path, storage_root, run_id)
+            if shadow_file:
+                sop_shadowed.append(shadow_file)
+        else:
+            sop_done, sop_failed = propagate_sop(sop_addendum_path, cfg.get("skill_targets", []), run_id)
     prev = db.latest_baseline()
+    prev_pointer = (prev or {}).get("pointer_sha256")
     new_version = int((prev or {}).get("version") or 0) + 1
     pointer = layout.sha256_dir(candidate_policy_dir)
     db.insert_baseline(new_version, os.path.relpath(backup_dir, storage_root).replace(os.sep, "/"),
                        pointer, run_id, "adopted")
-    return {"ok": True, "version": new_version, "pointer_sha256": pointer,
-            "applied_files": applied, "backup_dir": backup_dir,
-            "sop_propagated": sop_done, "sop_failed": sop_failed}
+    out = {"ok": True, "version": new_version, "pointer_sha256": pointer,
+           "prev_pointer_sha256": prev_pointer,
+           "applied_files": applied, "backup_dir": backup_dir,
+           "sop_propagated": sop_done, "sop_failed": sop_failed,
+           "sop_rollback_cmd": "evo_cli rollback-sop --run-id %s" % run_id}
+    if sop_shadowed:
+        out["sop_shadowed"] = sop_shadowed
+        out["sop_promote_cmd"] = "evo_cli promote-sop --run-id %s" % run_id
+    return out
 
 
 def rollback_to(cfg, baseline_policy_dir):

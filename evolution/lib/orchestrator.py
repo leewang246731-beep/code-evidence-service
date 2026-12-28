@@ -23,6 +23,7 @@
 import hashlib
 import json
 import os
+import time
 
 from . import layout
 from . import gate as gate_mod
@@ -256,6 +257,7 @@ def new_run(db, cfg, storage_root):
                   int(th.get("max_rounds", 5)))
     save_state(rd, {"run_id": run_id, "phase": "material_check", "round_no": 0, "streak": 0,
                     "adopted": 0,
+                    "judge_snapshot": snap_meta.get("judge"),
                     "questions": [{"sample_id": q["sample_id"], "question": q.get("question", ""),
                                    "dissatisfied": q["dissatisfied"]} for q in questions],
                     "questions_map": {q["sample_id"]: q.get("question", "") for q in questions},
@@ -486,7 +488,25 @@ def step(db, cfg, storage_root, run_id):
         st["adopted"] += 1
         st["streak"] = 0
         st["round_no"] += 1
-        db.update_run(run_id, rounds_used=st["round_no"])
+        # 审计字段（evo_run）：转正时的基线/候选指纹、门禁结论、判官快照、转正结果
+        jinfo = st.get("judge_snapshot") or cfg.get("judge") or {}
+        jmode = str(jinfo.get("mode", "client"))
+        jmodel = str(jinfo.get("api_model") or "") if jmode == "api" else "client"
+        sop_sha = (layout.sha256_file(sop_addendum_path)
+                   if sop_addendum_path and os.path.isfile(sop_addendum_path) else None)
+        db.update_run(
+            run_id,
+            rounds_used=st["round_no"],
+            baseline_sha256=r.get("prev_pointer_sha256"),
+            candidate_sha256=r.get("pointer_sha256"),
+            sop_sha256=sop_sha,
+            gate_verdict=(st.get("last_gate") or {}).get("verdict"),
+            judge_mode=jmode,
+            judge_model=jmodel,
+            adopted_version=r.get("version"),
+            adopted_by="auto",
+            adopted_at=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()),
+        )
         stop = _stop_reason(db, st, run, th)
         if stop:
             db.update_run(run_id, status="completed", stop_reason=stop)

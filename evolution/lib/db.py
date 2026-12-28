@@ -8,6 +8,12 @@ SCHEMA = "schema.sql"
 
 
 class EvoDB:
+    # evo_run 审计字段（与 schema.sql / migrations/2026-12-28-evo_run-audit.sql 保持一致）
+    RUN_AUDIT_FIELDS = (
+        "baseline_sha256", "candidate_sha256", "sop_sha256", "gate_verdict",
+        "judge_mode", "judge_model", "adopted_version", "adopted_by", "adopted_at",
+    )
+
     def __init__(self, mysql_cfg):
         import pymysql  # 延迟导入：仅在真正使用 MySQL 时需要
         self.conn = pymysql.connect(
@@ -83,20 +89,30 @@ class EvoDB:
                    "VALUES (%s,%s,%s,'created',%s)", (run_id, dir_rel, snapshot_sha256, max_rounds))
 
     def update_run(self, run_id, **fields):
-        allowed = ["status", "rounds_used", "stop_reason"]
-        sets = ", ".join("%s=%%s" % k for k in fields if k in allowed)
-        if sets:
-            self.query("UPDATE evo_run SET %s WHERE run_id=%%s" % sets,
-                       tuple(fields[k] for k in fields if k in allowed) + (run_id,))
+        allowed = ["status", "rounds_used", "stop_reason"] + list(self.RUN_AUDIT_FIELDS)
+        keys = [k for k in fields if k in allowed]
+        if not keys:
+            return
+        sets = ", ".join("%s=%%s" % k for k in keys)
+        self.query("UPDATE evo_run SET %s WHERE run_id=%%s" % sets,
+                   tuple(fields[k] for k in keys) + (run_id,))
 
     def get_run(self, run_id):
-        rows = self.query("SELECT run_id,dir_rel,snapshot_sha256,status,rounds_used,max_rounds,stop_reason "
-                          "FROM evo_run WHERE run_id=%s", (run_id,), fetch=True)
+        base = ["run_id", "dir_rel", "snapshot_sha256", "status", "rounds_used", "max_rounds", "stop_reason"]
+        cols = base + list(self.RUN_AUDIT_FIELDS)
+        try:
+            rows = self.query("SELECT %s FROM evo_run WHERE run_id=%%s" % ",".join(cols), (run_id,), fetch=True)
+        except Exception:  # noqa: BLE001 —— 旧库未执行迁移（缺审计列）时退回旧列
+            cols = base
+            rows = self.query("SELECT %s FROM evo_run WHERE run_id=%%s" % ",".join(cols), (run_id,), fetch=True)
         if not rows:
             return None
-        r = rows[0]
-        return {"run_id": r[0], "dir_rel": r[1], "snapshot_sha256": r[2], "status": r[3],
-                "rounds_used": r[4], "max_rounds": r[5], "stop_reason": r[6]}
+        d = dict(zip(cols, rows[0]))
+        for k in self.RUN_AUDIT_FIELDS:
+            d.setdefault(k, None)
+        if hasattr(d.get("adopted_at"), "isoformat"):
+            d["adopted_at"] = d["adopted_at"].isoformat(sep=" ", timespec="seconds")
+        return d
 
     # ---- evo_run_case ----
     def upsert_case(self, run_id, round_no, sample_id, verdict, base_s, cand_s, dims, b_rel, c_rel):
@@ -193,7 +209,10 @@ class FakeEvoDB:
     def insert_run(self, run_id, dir_rel, snapshot_sha256, max_rounds):
         self.runs[run_id] = {"dir_rel": dir_rel, "snapshot_sha256": snapshot_sha256,
                              "status": "created", "rounds_used": 0, "max_rounds": max_rounds,
-                             "stop_reason": None}
+                             "stop_reason": None,
+                             "baseline_sha256": None, "candidate_sha256": None, "sop_sha256": None,
+                             "gate_verdict": None, "judge_mode": None, "judge_model": None,
+                             "adopted_version": None, "adopted_by": None, "adopted_at": None}
 
     def update_run(self, run_id, **fields):
         self.runs[run_id].update(fields)

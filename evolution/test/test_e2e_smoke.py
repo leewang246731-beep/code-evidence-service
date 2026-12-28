@@ -176,8 +176,15 @@ class AdoptPathTests(SmokeBase):
             self.assertIn("退款对账", f.read())
         # 备份目录存在（可回退）
         self.assertTrue(os.path.isdir(os.path.join(self.root, "runs", run_id, "policy-baseline")))
-        # SOP 传播到 skill target
+        # SOP 默认影子模式（sop_shadow=true）：增补落 runs/<run_id>/sop-shadow/，不自动写客户端 SKILL.md
         sk = os.path.join(self.cfg["skill_targets"][0], "SKILL.md")
+        self.assertFalse(os.path.isfile(sk), "影子模式不应自动改客户端 SKILL.md")
+        shadow = os.path.join(self.root, "runs", run_id, "sop-shadow", "SKILL-ADDENDUM.md")
+        self.assertTrue(os.path.isfile(shadow), shadow)
+        # 人审后 promote-sop → 传播到 skill target（带 run 版本标记）
+        from lib.adopter import promote_sop
+        pr = promote_sop(self.cfg, self.root, run_id)
+        self.assertTrue(pr["ok"], pr)
         self.assertTrue(os.path.isfile(sk))
         with open(sk, encoding="utf-8") as f:
             self.assertIn("自进化增补", f.read())
