@@ -1390,17 +1390,29 @@ remoteCommit == worktreeHead == indexedCommit   且 needsSync=false
 | 密钥扫描 | 自定义脚本 | 配置、启动脚本、备份、日志、MCP 配置中不得有明文密钥 |
 | 启动器检查 | 自定义脚本 | 密钥注入逻辑 + 一次真实 MCP 握手 |
 
-### 18.2 最近一次本机自检结果
+### 18.2 最近一次可复现验证结果（`node scripts/verify.mjs`）
+
+> 2026-12-28 在 Windows 本机实测（`node scripts/verify.mjs --mutation`，6/6 步通过）；以命令输出为准，可随时复现。
 
 | 项 | 结果 |
 |---|---|
-| JS 单元 + 集成 | **216 / 216 通过**（含产物侧、卡死监控、并发队列新测试） |
-| Python 单元 | **77 / 77 通过** |
-| 端到端只读回归 | 99 项 **99 / 99 通过**（含产物侧新端点检查；历史 `493 ms` 项已随监控修复消除） |
-| 密钥扫描 | 通过（0 处明文） |
-| Chroma / MySQL 账实 | 一致（169,948 块，7 仓库） |
+| js-syntax（全部 `.js/.mjs/.cjs` 的 `node --check`） | 34 个文件通过 |
+| js-tests（`service/test/*.test.js`，`node --test`） | 6 / 6 通过 |
+| py-evolution（`evolution/test`） | 113 tests · OK (skipped=1) |
+| py-rag（`service/rag/test_*.py`） | 8 tests · OK (skipped=2) |
+| secret-scan（`scripts/secret-scan.mjs`） | clean（0 hits） |
+| mutation-smoke（`--mutation` 可选，`scripts/mutation_smoke.py`） | KILLED 8/8 |
+| 端到端只读回归（历史 99 项）/ Chroma·MySQL 账实一致 | 需在已部署的 9999/9998 上运行（见 `docs/DEPLOY.zh-CN.md`），不在 `verify` 的离线范围 |
 
-> 端到端脚本只读：不触发 sync/reindex/ingest；`/profile` 只发送必然被拒绝的请求。
+复现命令：
+
+```bash
+node scripts/verify.mjs                # 基础 5 步
+node scripts/verify.mjs --mutation     # 加变异测试冒烟（8 个定点变异）
+```
+
+> 历史说明（保留备查）：本节早期记录的「JS 216/216、Python 77/77、端到端 99/99、账实 169,948 块 / 7 仓库」为当年本机自检结果。
+> 其中 JS 216 条套件未随仓库入库（无法复现）；Python 单测现已入库并由 `verify` 覆盖。历史口径不再代表仓库现状——以本节的 `verify` 输出为准（见 `docs/adr/0002`）。
 
 ### 18.3 质量证据的价值
 

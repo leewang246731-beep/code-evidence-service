@@ -55,6 +55,21 @@ node daemon.js            # 服务于 http://127.0.0.1:9999
 curl -G --data-urlencode "branch=<你的分支>" --data-urlencode "q=<关键词>" http://127.0.0.1:9999/evidence
 ```
 
+## 验证
+
+改完代码只需跑这一个总入口（本地与 CI 都调用它）：
+
+```bash
+node scripts/verify.mjs            # 加 --out verify-report.txt 存报告；--python <exe> 指定解释器
+node scripts/verify.mjs --mutation  # 可选第 6 步：变异测试冒烟（scripts/mutation_smoke.py，8 个定点变异须全 KILLED）
+```
+
+依次执行：JS 语法检查（全部 `.js/.mjs/.cjs` 的 `node --check`）· JS 冒烟测试（`node --test`，`service/test/*.test.js`）·
+`evolution/test` 单测 · `service/rag` 单测 · `scripts/secret-scan.mjs` 密钥扫描。
+Python 解释器自动探测（`py -3.11` → `py -3` → `python3`/`python`，Windows 应用商店占位符会被跳过）。
+
+改完必跑；任何一步失败都不算完成（见 `AGENTS.md` §2）。
+
 ## 安装 AI 技能 + MCP
 
 **ZCode / Claude Code / Codex / DeepSeek Harness** 四端通用：

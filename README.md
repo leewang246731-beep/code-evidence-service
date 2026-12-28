@@ -58,6 +58,21 @@ node daemon.js            # serves http://127.0.0.1:9999
 curl -G --data-urlencode "branch=<your-branch>" --data-urlencode "q=<keyword>" http://127.0.0.1:9999/evidence
 ```
 
+## Verify
+
+One command — the only verification entry (local and CI both call it):
+
+```bash
+node scripts/verify.mjs            # --out verify-report.txt to save the report; --python <exe> to pin the interpreter
+node scripts/verify.mjs --mutation  # optional 6th step: mutation smoke (scripts/mutation_smoke.py, 8 mutants must be KILLED)
+```
+
+Runs in order: JS syntax check (`node --check` on every `.js/.mjs/.cjs`) · JS smoke tests (`node --test`, `service/test/*.test.js`) ·
+`evolution/test` unit tests · `service/rag` unit tests · `scripts/secret-scan.mjs`.
+Python interpreter is probed (`py -3.11` → `py -3` → `python3`/`python`).
+
+Changed code → run it and paste the output. Any failed step means **not done** (see `AGENTS.md` §2).
+
 ## Install the AI skill + MCP
 
 Works with **ZCode / Claude Code / Codex / DeepSeek Harness** / any agent that reads SKILL.md:

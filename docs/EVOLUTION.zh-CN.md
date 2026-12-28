@@ -12,6 +12,9 @@
 5. **转正唯一入口**：候选生效 = 备份旧文件 → 原子替换策略文件 → 重启 9998 → `/rag/health` 验收 → 失败自动回滚 `*.bak` 再重启。验收不过不留半残状态。
 6. **账实一致（保守对账）**：MySQL 只存映射（`evo_*` 五表），大文件在专用目录；内容寻址哈希绑定；对账只有「都对上才算数」一种结果——不符即移入 trash 重新累计，绝不修复凑数。
 
+> **2026-12-25 补充（docs/adr/0003）**：`sop_addendum` 现按 R2 可执行内容治理——`patch_apply.SOP_INJECTION_PATTERNS` 注入扫描（命中即拒、走重试/废弃）；`adopter.rollback_sop` / `evo_cli rollback-sop --run-id <run>` 可一键回滚已传播到四端 SKILL.md 的增补。数值策略（`rag_policy.json` / `domain_words.txt`）仍零人工自动转正。见 `docs/adr/0001`、`0003`。
+> **2026-12-28 补充（docs/adr/0004、0005）**：SOP 增补改为**影子模式**（`sop_shadow` 默认 `true`）：`adopt` 只落 `runs/<run_id>/sop-shadow/`，人审后 `evo_cli promote-sop --run-id <run>` 传播（`sop_shadow=false` 才保留旧的自动传播）；`evo_run` 增补审计列（`baseline_sha256` / `candidate_sha256` / `sop_sha256` / `gate_verdict` / `judge_mode` / `judge_model` / `adopted_version` / `adopted_by` / `adopted_at`），旧库执行 `evolution/migrations/2026-12-28-evo_run-audit.sql`。
+
 ## 1. 采集（任务段闭合 + 三闸门 + 用户同意）
 
 - **任务段切分**：项目/分支切换 > 话题跳转（实体比对）> 显式完结 > 时间间隔 > 会话结束。
